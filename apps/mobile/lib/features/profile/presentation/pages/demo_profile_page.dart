@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../../core/di/injection.dart';
-import '../../data/profile_datasource.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../main.dart';
+import 'privacy_policy_page.dart';
 
 /// Profile page shown when the backend has toggled demo mode on.
 /// No login, no balance, no edit — only theme, language, privacy policy, version.
@@ -13,215 +14,89 @@ class DemoProfilePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.colors;
 
     return Scaffold(
-      appBar: AppBar(title: Text(t.tr('profile')), elevation: 0),
-      body: SingleChildScrollView(
-        child: Column(
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           children: [
-            // Simple branded header (no account info)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: isDark
-                      ? [const Color(0xFF1e293b), const Color(0xFF0f172a)]
-                      : [const Color(0xFFF8F9FA), const Color(0xFFF0F0F0)],
-                ),
-              ),
-              child: Column(
+            PageHeader(title: t.tr('profile'), padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 0, 16)),
+
+            // Simple branded card (no account info)
+            AppCard(
+              child: Row(
                 children: [
                   Container(
-                    width: 88,
-                    height: 88,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFFD4AF37), Color(0xFFc5a030)],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFFD4AF37).withOpacity(0.3),
-                          blurRadius: 20,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.candlestick_chart, size: 40, color: Colors.black),
-                    ),
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: c.gold, shape: BoxShape.circle),
+                    child: Icon(Icons.candlestick_chart, size: 28, color: c.onGold),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    t.tr('appName'),
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : Colors.black87,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      t.tr('appName'),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
                     ),
                   ),
                 ],
               ),
             ),
 
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  // Theme toggle
-                  _SectionCard(children: [const _ThemeToggleItem()]),
-                  const SizedBox(height: 12),
+            const SizedBox(height: 20),
+            SectionLabel(t.tr('settings')),
+            SettingsGroup(
+              children: [
+                const _ThemeRow(),
+                const _LanguageRow(),
+                SettingsRow(
+                  icon: Icons.shield_outlined,
+                  title: t.tr('privacyPolicy'),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()),
+                    );
+                  },
+                ),
+                SettingsRow(
+                  icon: Icons.info_outline,
+                  title: t.tr('appVersion'),
+                  value: '1.0.0',
+                ),
+              ],
+            ),
 
-                  // Language
-                  _SectionCard(
-                    children: [
-                      _MenuItem(
-                        icon: Icons.language,
-                        title: 'English',
-                        onTap: () => languageProvider.setLocale(const Locale('en')),
-                      ),
-                      const _Divider(),
-                      _MenuItem(
-                        icon: Icons.language,
-                        title: 'العربية',
-                        onTap: () => languageProvider.setLocale(const Locale('ar')),
-                      ),
-                      const _Divider(),
-                      _MenuItem(
-                        icon: Icons.language,
-                        title: 'کوردی',
-                        onTap: () => languageProvider.setLocale(const Locale('ckb')),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+            const SizedBox(height: 24),
 
-                  // Privacy Policy + Version
-                  _SectionCard(
-                    children: [
-                      _MenuItem(
-                        icon: Icons.shield_outlined,
-                        title: t.tr('privacyPolicy'),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const _PrivacyPolicyPage()),
-                          );
-                        },
-                      ),
-                      const _Divider(),
-                      _MenuItem(
-                        icon: Icons.info_outline,
-                        title: t.tr('appVersion'),
-                        trailing: Text('1.0.0', style: TextStyle(color: Colors.grey[600], fontSize: 13)),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // Made by footer
-                  GestureDetector(
-                    onTap: () => launchUrl(
-                      Uri.parse('https://www.eaaktech.com'),
-                      mode: LaunchMode.externalApplication,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.code, size: 14, color: Colors.grey[500]),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Made by ',
-                            style: TextStyle(fontSize: 12, color: Colors.grey[500]),
-                          ),
-                          const Text(
-                            'eaaktech.com',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFFD4AF37),
-                              fontWeight: FontWeight.w600,
-                              decoration: TextDecoration.underline,
-                              decorationColor: Color(0xFFD4AF37),
-                            ),
-                          ),
-                        ],
+            // Made by footer
+            GestureDetector(
+              onTap: () => launchUrl(
+                Uri.parse('https://www.eaaktech.com'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.code, size: 14, color: c.muted),
+                    const SizedBox(width: 6),
+                    Text('${AppLocalizations.of(context).tr('madeBy')} ', style: TextStyle(fontSize: 12, color: c.muted)),
+                    Text(
+                      'eaaktech.com',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: c.goldText,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                        decorationColor: c.goldText,
                       ),
                     ),
-                  ),
-
-                  const SizedBox(height: 16),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// --- Shared helpers (minimal copies so demo page is self-contained) ---
-
-class _ThemeToggleItem extends StatelessWidget {
-  const _ThemeToggleItem();
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final t = AppLocalizations.of(context);
-    return InkWell(
-      onTap: () {
-        themeNotifier.value = isDark ? ThemeMode.light : ThemeMode.dark;
-      },
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFD4AF37).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                isDark ? Icons.dark_mode : Icons.light_mode,
-                color: const Color(0xFFD4AF37),
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                t.tr('theme'),
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : Colors.black87,
-                  fontSize: 15,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white.withOpacity(0.1) : Colors.black.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                isDark ? t.tr('dark') : t.tr('light'),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white70 : Colors.black54,
+                  ],
                 ),
               ),
             ),
@@ -232,115 +107,78 @@ class _ThemeToggleItem extends StatelessWidget {
   }
 }
 
-class _SectionCard extends StatelessWidget {
-  final List<Widget> children;
-  const _SectionCard({required this.children});
+// --- Helpers (copies so the demo page stays self-contained) ---
 
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1e293b) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB)),
-      ),
-      child: Column(children: children),
-    );
-  }
-}
-
-class _MenuItem extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final Widget? trailing;
-  final VoidCallback? onTap;
-
-  const _MenuItem({
-    required this.icon,
-    required this.title,
-    this.trailing,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFD4AF37).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: const Color(0xFFD4AF37), size: 20),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : Colors.black87,
-                  fontSize: 15,
-                ),
-              ),
-            ),
-            if (trailing != null)
-              trailing!
-            else if (onTap != null)
-              Icon(Icons.chevron_right, color: Colors.grey[isDark ? 700 : 400], size: 20),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Divider extends StatelessWidget {
-  const _Divider();
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey[300]),
-    );
-  }
-}
-
-class _PrivacyPolicyPage extends StatelessWidget {
-  const _PrivacyPolicyPage();
+/// Theme row with a Dark / Light toggle.
+class _ThemeRow extends StatelessWidget {
+  const _ThemeRow();
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(t.tr('privacyPolicy')), elevation: 0),
-      body: FutureBuilder<String>(
-        future: sl<ProfileDatasource>().getPrivacyPolicy(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
-          }
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              snapshot.data ?? t.tr('noPrivacyPolicy'),
-              style: TextStyle(
-                color: Colors.grey[Theme.of(context).brightness == Brightness.dark ? 300 : 700],
-                height: 1.6,
-              ),
-            ),
-          );
-        },
+    final isDark = context.isDark;
+    final current = isDark ? ThemeMode.dark : ThemeMode.light;
+    return SettingsRow(
+      icon: isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+      title: t.tr('theme'),
+      trailing: SizedBox(
+        width: 156,
+        child: SegmentedToggle<ThemeMode>(
+          options: {ThemeMode.dark: t.tr('dark'), ThemeMode.light: t.tr('light')},
+          value: current,
+          height: 38,
+          onChanged: (mode) {
+            // Same as before: flip between light and dark.
+            if (mode != current) {
+              themeNotifier.value = isDark ? ThemeMode.light : ThemeMode.dark;
+            }
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Language row; opens a sheet with the three app languages.
+class _LanguageRow extends StatelessWidget {
+  const _LanguageRow();
+
+  static const _languages = {'en': 'English', 'ar': 'العربية', 'ckb': 'کوردی'};
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final code = languageProvider.locale.languageCode;
+    return SettingsRow(
+      icon: Icons.language,
+      title: t.tr('language'),
+      value: _languages[code] ?? code,
+      onTap: () => _pick(context, code),
+    );
+  }
+
+  void _pick(BuildContext context, String current) {
+    final c = context.colors;
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: SettingsGroup(
+            children: [
+              for (final entry in _languages.entries)
+                SettingsRow(
+                  icon: Icons.language,
+                  title: entry.value,
+                  trailing: entry.key == current ? Icon(Icons.check_rounded, color: c.goldText, size: 20) : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    languageProvider.setLocale(Locale(entry.key));
+                  },
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

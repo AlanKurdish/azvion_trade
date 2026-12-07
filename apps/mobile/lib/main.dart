@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 // flutter_localizations imported via app_localizations.dart
 import 'core/config/app_config.dart';
@@ -36,7 +36,7 @@ class _DevHttpOverrides extends HttpOverrides {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  if (kDebugMode) {
+  if (kDebugMode && !kIsWeb) {
     HttpOverrides.global = _DevHttpOverrides();
   }
   initDependencies();
@@ -71,7 +71,7 @@ class _AzinAppState extends State<AzinApp> {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.darkTheme,
         home: const Scaffold(
-          body: Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37))),
+          body: Center(child: CircularProgressIndicator()),
         ),
       );
     }
@@ -203,12 +203,20 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _index,
-        onTap: (i) => setState(() => _index = i),
-        items: [
-          BottomNavigationBarItem(icon: const Icon(Icons.candlestick_chart), label: t.tr('navTrade')),
-          BottomNavigationBarItem(icon: const Icon(Icons.login), label: t.tr('login')),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.candlestick_chart_outlined),
+            selectedIcon: const Icon(Icons.candlestick_chart),
+            label: t.tr('markets'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.login_outlined),
+            selectedIcon: const Icon(Icons.login),
+            label: t.tr('signIn'),
+          ),
         ],
       ),
     );
@@ -262,12 +270,20 @@ class _DemoShellState extends State<_DemoShell> with WidgetsBindingObserver {
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _index,
-        onTap: (i) => setState(() => _index = i),
-        items: [
-          BottomNavigationBarItem(icon: const Icon(Icons.candlestick_chart), label: t.tr('navTrade')),
-          BottomNavigationBarItem(icon: const Icon(Icons.person), label: t.tr('navProfile')),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.candlestick_chart_outlined),
+            selectedIcon: const Icon(Icons.candlestick_chart),
+            label: t.tr('markets'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person),
+            label: t.tr('navProfile'),
+          ),
         ],
       ),
     );

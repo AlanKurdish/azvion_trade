@@ -28,11 +28,6 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
   StreamSubscription? _tradeClosedSub;
   StreamSubscription? _balanceSub;
 
-  // Keys to refresh child pages
-  final _dashboardKey = GlobalKey();
-  final _positionsKey = GlobalKey();
-  final _profileKey = GlobalKey();
-
   // Rebuild counters to force page refresh
   int _dashboardRefresh = 0;
   int _positionsRefresh = 0;
@@ -114,6 +109,7 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
@@ -125,16 +121,35 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
           ProfilePage(key: ValueKey('prof_$_profileRefresh')),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        type: BottomNavigationBarType.fixed,
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        items: [
-          BottomNavigationBarItem(icon: const Icon(Icons.dashboard), label: AppLocalizations.of(context).tr('navDashboard')),
-          BottomNavigationBarItem(icon: const Icon(Icons.candlestick_chart), label: AppLocalizations.of(context).tr('navTrade')),
-          BottomNavigationBarItem(icon: const Icon(Icons.receipt_long), label: AppLocalizations.of(context).tr('navPositions')),
-          BottomNavigationBarItem(icon: const Icon(Icons.article), label: AppLocalizations.of(context).tr('navBlog')),
-          BottomNavigationBarItem(icon: const Icon(Icons.person), label: AppLocalizations.of(context).tr('navProfile')),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) => setState(() => _currentIndex = index),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: t.tr('home'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.candlestick_chart_outlined),
+            selectedIcon: const Icon(Icons.candlestick_chart),
+            label: t.tr('markets'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.receipt_long_outlined),
+            selectedIcon: const Icon(Icons.receipt_long),
+            label: t.tr('navPositions'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.article_outlined),
+            selectedIcon: const Icon(Icons.article),
+            label: t.tr('navBlog'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person),
+            label: t.tr('navProfile'),
+          ),
         ],
       ),
     );

@@ -112,6 +112,16 @@ class WebSocketClient {
       _emit('balance:updated', data);
     });
 
+    // A deposit or withdrawal request changed (admin decision, etc.)
+    _socket!.on('wallet:updated', (data) {
+      _emit('wallet:updated', data);
+    });
+
+    // The admin changed the gold prices page
+    _socket!.on('gold:updated', (data) {
+      _emit('gold:updated', data);
+    });
+
     // Online users count
     _socket!.on('online:count', (data) {
       _emit('online:count', data);

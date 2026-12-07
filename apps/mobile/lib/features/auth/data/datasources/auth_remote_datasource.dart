@@ -27,6 +27,48 @@ class AuthRemoteDatasource {
     return data;
   }
 
+  /// Step 1 of signup: text a 6-digit code to [phone].
+  Future<Map<String, dynamic>> requestOtp(String phone, {String? language}) async {
+    final response = await _apiClient.dio.post(ApiConstants.phoneRequestOtp, data: {
+      'phone': phone,
+      if (language != null) 'language': language,
+    });
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  /// Step 2: check the code.
+  Future<Map<String, dynamic>> verifyOtp(String phone, String code) async {
+    final response = await _apiClient.dio.post(ApiConstants.phoneVerifyOtp, data: {
+      'phone': phone,
+      'code': code,
+    });
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  /// Step 3: create the account; signs the user in.
+  Future<Map<String, dynamic>> register({
+    required String phone,
+    required String name,
+    required String gender,
+    required int age,
+    required String password,
+    required String passwordConfirmation,
+    String? language,
+  }) async {
+    final response = await _apiClient.dio.post(ApiConstants.phoneRegister, data: {
+      'phone': phone,
+      'name': name,
+      'gender': gender,
+      'age': age,
+      'password': password,
+      'passwordConfirmation': passwordConfirmation,
+      if (language != null) 'language': language,
+    });
+    final data = Map<String, dynamic>.from(response.data as Map);
+    await _persistAuth(data);
+    return data;
+  }
+
   /// Returns the cached user role ('USER' / 'SHOP' / 'ADMIN'); defaults to 'USER'
   Future<String> getRole() async {
     return (await _storage.read(key: 'user_role')) ?? 'USER';

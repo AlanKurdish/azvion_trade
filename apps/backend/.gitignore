@@ -3,3 +3,6 @@ node_modules
 .env
 
 /generated/prisma
+
+# Uploaded deposit receipts and other files kept outside dist
+/storage

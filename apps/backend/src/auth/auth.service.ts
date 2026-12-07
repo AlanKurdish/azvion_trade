@@ -5,7 +5,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { normalizeIraqiPhone, phoneVariants } from './phone.util';
 
 @Injectable()
 export class AuthService {
@@ -15,8 +17,8 @@ export class AuthService {
     private configService: ConfigService,
   ) {}
 
-  async login(phone: string, password: string) {
-    const user = await this.prisma.user.findUnique({ where: { phone } });
+  async login(identifier: string, password: string) {
+    const user = await this.findLoginUser(identifier);
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid credentials');
@@ -27,6 +29,29 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    return this.issueSession(user);
+  }
+
+  /**
+   * The stored spelling first (admin logins, older rows), then any other
+   * spelling of the same Iraqi number: 0750..., +964750... and 750... all
+   * find an account saved under one of them.
+   */
+  private async findLoginUser(identifier: string) {
+    const raw = identifier.trim();
+    const exact = await this.prisma.user.findUnique({ where: { phone: raw } });
+    if (exact) return exact;
+
+    const normalized = normalizeIraqiPhone(raw);
+    if (!normalized) return null;
+    return this.prisma.user.findFirst({
+      where: { phone: { in: phoneVariants(normalized) } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  /** Tokens plus the user summary, as returned by login and phone signup. */
+  async issueSession(user: User) {
     const tokens = await this.generateTokens(user.id, user.role);
     const hashedRefreshToken = await bcrypt.hash(tokens.refreshToken, 10);
     await this.prisma.user.update({
@@ -43,6 +68,8 @@ export class AuthService {
         firstName: user.firstName,
         lastName: user.lastName,
         role: user.role,
+        gender: user.gender,
+        age: user.age,
       },
     };
   }

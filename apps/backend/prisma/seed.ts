@@ -1,23 +1,27 @@
 import { PrismaClient, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { ensureLocalAdmin } from './local-admin';
 
 const prisma = new PrismaClient();
 
 async function main() {
-  // Create admin user
-  const adminPassword = await bcrypt.hash('admin123', 12);
-  const admin = await prisma.user.upsert({
-    where: { phone: '+1234567890' },
-    update: {},
-    create: {
-      phone: '+1234567890',
-      password: adminPassword,
-      firstName: 'Admin',
-      lastName: 'User',
-      role: Role.ADMIN,
-      balance: { create: { amount: 0 } },
-    },
-  });
+  // Admin user. On a developer machine (APP_ENV=local, localhost database)
+  // it is admin@admin.com / admin; anywhere else the original seed admin.
+  const localAdminId = await ensureLocalAdmin(prisma);
+  const admin = localAdminId
+    ? { id: localAdminId }
+    : await prisma.user.upsert({
+        where: { phone: '+1234567890' },
+        update: {},
+        create: {
+          phone: '+1234567890',
+          password: await bcrypt.hash('admin123', 12),
+          firstName: 'Admin',
+          lastName: 'User',
+          role: Role.ADMIN,
+          balance: { create: { amount: 0 } },
+        },
+      });
 
   // Create a test user
   const userPassword = await bcrypt.hash('user1234', 12);

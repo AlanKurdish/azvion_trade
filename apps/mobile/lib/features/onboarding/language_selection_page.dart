@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_widgets.dart';
 import '../../main.dart';
 
 class LanguageSelectionPage extends StatelessWidget {
@@ -12,62 +14,36 @@ class LanguageSelectionPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF0a0e1a), Color(0xFF0f1628), Color(0xFF0a0e1a)],
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
+      backgroundColor: c.ground,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Logo
-                  Image.asset(
-                    'assets/logo.png',
-                    width: 150,
-                    height: 150,
-                    fit: BoxFit.contain,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Gold separator
-                  Container(
-                    width: 50,
-                    height: 2,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Colors.transparent, Color(0xFFD4AF37), Colors.transparent],
-                      ),
-                      borderRadius: BorderRadius.circular(1),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
+                  const Center(child: AppLogo(size: 110)),
+                  const SizedBox(height: 28),
                   Text(
-                    'Select Language / زمان هەڵبژێرە',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey[400],
-                    ),
+                    'Select language',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: c.text),
                   ),
-                  const SizedBox(height: 40),
-
-                  // Language cards
-                  ..._languages.map((lang) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _LanguageCard(
-                      lang: lang,
-                      onTap: () {
-                        languageProvider.setLocale(Locale(lang.code));
-                      },
-                    ),
-                  )),
+                  const SizedBox(height: 6),
+                  Text(
+                    'اختر اللغة  ·  زمان هەڵبژێرە',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: c.muted),
+                  ),
+                  const SizedBox(height: 32),
+                  for (final lang in _languages) ...[
+                    _LanguageCard(lang: lang, onTap: () => languageProvider.setLocale(Locale(lang.code))),
+                    const SizedBox(height: 12),
+                  ],
                 ],
               ),
             ),
@@ -93,67 +69,26 @@ class _LanguageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1a1f2e),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF2a3040)),
+    final c = context.colors;
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      child: Row(
+        children: [
+          SymbolAvatar(text: lang.code.toUpperCase(), color: c.goldText, size: 44),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(lang.name, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.text)),
+                const SizedBox(height: 2),
+                Text(lang.subtitle, style: TextStyle(fontSize: 13, color: c.muted)),
+              ],
+            ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD4AF37).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: Text(
-                    lang.code.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFFD4AF37),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      lang.name,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      lang.subtitle,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey[500],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.arrow_forward_ios, size: 16, color: Color(0xFFD4AF37)),
-            ],
-          ),
-        ),
+          Icon(Icons.chevron_right, size: 22, color: c.muted),
+        ],
       ),
     );
   }

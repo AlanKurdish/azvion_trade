@@ -6,8 +6,11 @@ import '../bloc/symbols_bloc.dart';
 import 'trade_detail_page.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
+import '../../../gold_prices/presentation/gold_prices_page.dart';
 
 class SymbolsPage extends StatefulWidget {
   const SymbolsPage({super.key});
@@ -107,13 +110,42 @@ class _SymbolsPageState extends State<SymbolsPage> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     final langCode = Localizations.localeOf(context).languageCode;
 
     return BlocProvider(
       create: (_) => sl<SymbolsBloc>()..add(LoadSymbols()),
       child: Scaffold(
-        appBar: AppBar(title: Text(t.tr('trade'))),
-        body: BlocConsumer<SymbolsBloc, SymbolsState>(
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              PageHeader(
+                title: t.tr('markets'),
+                // Prices are streaming once the first tick has arrived.
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_livePrices.isNotEmpty) StatusPill(label: t.tr('live'), color: c.buy, dot: true),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: t.tr('goldPrices'),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldPricesPage())),
+                      icon: Icon(Icons.diamond_outlined, color: c.goldText),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(child: _buildBody(t, langCode)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(AppLocalizations t, String langCode) {
+    return BlocConsumer<SymbolsBloc, SymbolsState>(
           listener: (context, state) {
             if (state is SymbolsLoaded) {
               _subscribeToSymbols(state.symbols);
@@ -121,14 +153,14 @@ class _SymbolsPageState extends State<SymbolsPage> {
           },
           builder: (context, state) {
             if (state is SymbolsLoading) {
-              return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+              return const Center(child: CircularProgressIndicator());
             }
             if (state is SymbolsError) {
-              return Center(child: Text(state.message));
+              return EmptyState(icon: Icons.cloud_off_outlined, title: state.message);
             }
             if (state is SymbolsLoaded) {
               if (state.symbols.isEmpty) {
-                return Center(child: Text(t.tr('noSymbols'), style: const TextStyle(color: Colors.grey)));
+                return EmptyState(icon: Icons.candlestick_chart_outlined, title: t.tr('noSymbols'));
               }
 
               final categories = state.categories;
@@ -151,10 +183,10 @@ class _SymbolsPageState extends State<SymbolsPage> {
                   // Horizontal tab bar — from backend categories
                   if (categories.isNotEmpty || hasUncategorized)
                     SizedBox(
-                      height: 44,
+                      height: 48,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                         children: [
                           _TabChip(
                             label: t.tr('all'),
@@ -183,21 +215,9 @@ class _SymbolsPageState extends State<SymbolsPage> {
                         context.read<SymbolsBloc>().add(LoadSymbols());
                       },
                       child: visible.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.access_time, size: 48, color: Colors.grey[600]),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    t.tr('marketClosed'),
-                                    style: TextStyle(color: Colors.grey[500], fontSize: 15),
-                                  ),
-                                ],
-                              ),
-                            )
+                          ? EmptyState(icon: Icons.access_time, title: t.tr('marketClosed'))
                           : ListView.builder(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                               itemCount: visible.length,
                               itemBuilder: (context, index) {
                                 final sym = visible[index];
@@ -218,12 +238,11 @@ class _SymbolsPageState extends State<SymbolsPage> {
             }
             return const SizedBox();
           },
-        ),
-      ),
     );
   }
 }
 
+/// Category filter chip: gold fill when selected.
 class _TabChip extends StatelessWidget {
   final String label;
   final bool selected;
@@ -233,28 +252,30 @@ class _TabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? const Color(0xFFD4AF37)
-                : Theme.of(context).cardTheme.color,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? const Color(0xFFD4AF37) : Theme.of(context).dividerColor,
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: selected ? c.gold : c.surface,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              border: Border.all(color: selected ? c.gold : c.border),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: selected ? Colors.black : Colors.grey,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: selected ? c.onGold : c.muted,
+              ),
             ),
           ),
         ),
@@ -297,7 +318,7 @@ class _SymbolCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.colors;
     final formulaPrice = livePrice != null ? (livePrice!['formulaPrice'] as num?)?.toDouble() : null;
     final tradeMode = livePrice != null ? (livePrice!['tradeMode'] as num?)?.toInt() ?? 4 : null;
     final isSymbolOpen = tradeMode == null || tradeMode == 4;
@@ -309,10 +330,10 @@ class _SymbolCard extends StatelessWidget {
     final amount = symbol['amount']?.toString() ?? '';
     final subtitle = amountLabel.isNotEmpty ? '$amount ($amountLabel)' : amount;
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+        padding: const EdgeInsets.all(14),
         onTap: (isLoggedIn && !isReadOnly)
             ? () async {
                 final result = await Navigator.push(
@@ -324,186 +345,96 @@ class _SymbolCard extends StatelessWidget {
                 }
               }
             : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // ── Row 1: icon + name (fully visible) + status badge ─────
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // ── Row 1: avatar + name/amount + status pill ─────
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SymbolAvatar(
+                  icon: isReadOnly ? Icons.lock_outline : Icons.monetization_on_outlined,
+                  color: isReadOnly ? c.warning : c.goldText,
+                ),
+                const SizedBox(width: 12),
+                // Name — allowed to wrap to 2 lines so long Arabic/Kurdish
+                // names stay fully readable.
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, height: 1.25, color: c.text),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(color: c.muted, fontSize: 12.5),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (isReadOnly)
+                  StatusPill(label: t.tr('readOnly'), color: c.warning)
+                else if (tradeMode != null)
+                  StatusPill(
+                    label: isSymbolOpen ? t.tr('open') : t.tr('closed'),
+                    color: isSymbolOpen ? c.buy : c.sell,
+                  ),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // ── Row 2: SELL and BUY side by side, full card width ────
+            if (hasPrice)
               Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: PriceTile(
+                      label: t.tr('sell'),
+                      value: formatPrice(formulaPrice),
+                      color: c.sell,
+                      dimmed: isReadOnly,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: PriceTile(
+                      label: t.tr('buy'),
+                      value: formatPrice(formulaPrice + _commission),
+                      color: c.buy,
+                      dimmed: isReadOnly,
+                    ),
+                  ),
+                ],
+              )
+            else
+              Row(
                 children: [
                   Container(
-                    width: 38, height: 38,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD4AF37).withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      isReadOnly ? Icons.lock_outline : Icons.monetization_on,
-                      color: const Color(0xFFD4AF37),
-                      size: 20,
-                    ),
+                    width: 6, height: 6,
+                    decoration: BoxDecoration(color: c.warning, shape: BoxShape.circle),
                   ),
-                  const SizedBox(width: 11),
-                  // Name — allowed to wrap to 2 lines so long Arabic/Kurdish
-                  // names stay fully readable.
-                  Expanded(
-                    child: Text(
-                      name,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        height: 1.2,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    t.tr('waitingPrice'),
+                    style: TextStyle(color: c.muted, fontSize: 12.5),
                   ),
-                  const SizedBox(width: 6),
-                  if (isReadOnly)
-                    _Badge(label: t.tr('readOnly'), color: Colors.amber)
-                  else if (tradeMode != null)
-                    _Badge(
-                      label: isSymbolOpen ? t.tr('open') : t.tr('closed'),
-                      color: isSymbolOpen ? Colors.green : Colors.red,
-                    ),
                 ],
               ),
-
-              // ── Subtitle (amount label) ──────────────────────────────
-              if (subtitle.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 49, top: 4),
-                  child: Text(
-                    subtitle,
-                    style: TextStyle(color: Colors.grey[500], fontSize: 11),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-
-              const SizedBox(height: 10),
-
-              // ── Row 2: SELL and BUY side by side, full card width ────
-              if (hasPrice)
-                Row(
-                  children: [
-                    Expanded(
-                      child: _PriceRow(
-                        label: t.tr('sell'),
-                        value: formatPrice(formulaPrice!),
-                        color: Colors.red,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _PriceRow(
-                        label: t.tr('buy'),
-                        value: formatPrice(formulaPrice! + _commission),
-                        color: Colors.green,
-                      ),
-                    ),
-                  ],
-                )
-              else
-                Row(
-                  children: [
-                    Container(
-                      width: 5, height: 5,
-                      decoration: const BoxDecoration(
-                        color: Colors.orange, shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      t.tr('waitingPrice'),
-                      style: TextStyle(color: Colors.grey[500], fontSize: 11),
-                    ),
-                  ],
-                ),
-            ],
-          ),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-/// Tiny status/label pill used inside the symbol card.
-class _Badge extends StatelessWidget {
-  final String label;
-  final Color color;
-  const _Badge({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color),
-      ),
-    );
-  }
-}
-
-/// One side of the dual-price display: SELL or BUY pill + price value.
-/// Used inside Expanded() so each side gets half the card width.
-class _PriceRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-  const _PriceRow({required this.label, required this.value, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.18)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.18),
-              borderRadius: BorderRadius.circular(3),
-            ),
-            child: Text(
-              label.toUpperCase(),
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.bold,
-                color: color,
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: color,
-                fontFamily: 'monospace',
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-            ),
-          ),
-        ],
       ),
     );
   }

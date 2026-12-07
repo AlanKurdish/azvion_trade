@@ -16,6 +16,8 @@ import { DebitCardsModule } from './debit-cards/debit-cards.module';
 import { SubscriptionModule } from './subscription/subscription.module';
 import { BlogModule } from './blog/blog.module';
 import { LegalModule } from './legal/legal.module';
+import { WalletModule } from './wallet/wallet.module';
+import { GoldPricesModule } from './gold-prices/gold-prices.module';
 
 @Module({
   imports: [
@@ -39,6 +41,8 @@ import { LegalModule } from './legal/legal.module';
     SubscriptionModule,
     BlogModule,
     LegalModule,
+    WalletModule,
+    GoldPricesModule,
   ],
 })
 export class AppModule {}

@@ -20,6 +20,11 @@ export default defineConfig({
         target: 'http://localhost:3000',
         ws: true,
       },
+      // io('/ws') is the /ws namespace on the default /socket.io path.
+      '/socket.io': {
+        target: 'http://localhost:3000',
+        ws: true,
+      },
     },
   },
   preview: {
@@ -30,6 +35,10 @@ export default defineConfig({
       '/api': 'http://localhost:3000',
       '/uploads': 'http://localhost:3000',
       '/ws': {
+        target: 'http://localhost:3000',
+        ws: true,
+      },
+      '/socket.io': {
         target: 'http://localhost:3000',
         ws: true,
       },

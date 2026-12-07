@@ -14,6 +14,8 @@ import CategoriesPage from './pages/CategoriesPage';
 import DebitCardsPage from './pages/DebitCardsPage';
 import ActiveDebitsPage from './pages/ActiveDebitsPage';
 import BlogPage from './pages/BlogPage';
+import WalletPage from './pages/WalletPage';
+import GoldPricesPage from './pages/GoldPricesPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -38,6 +40,8 @@ export default function App() {
           <Route index element={<DashboardPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="users/:id" element={<UserDetailPage />} />
+          <Route path="wallet" element={<WalletPage />} />
+          <Route path="gold-prices" element={<GoldPricesPage />} />
           <Route path="trades" element={<TradesPage />} />
           <Route path="history" element={<TradeHistoryPage />} />
           <Route path="symbols" element={<SymbolsPage />} />

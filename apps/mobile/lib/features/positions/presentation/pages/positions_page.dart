@@ -3,6 +3,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/positions_bloc.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 
 /// Smart decimal formatting based on price magnitude
@@ -32,6 +34,11 @@ double _netPnlFor(dynamic trade, Map<String, dynamic>? pnl) {
   if (raw != null) return raw - fee;
   return -fee;
 }
+
+/// "+$12.50" / "-$3.10"
+String _signedMoney(double v) => '${v >= 0 ? '+' : ''}\$${v.toStringAsFixed(2)}';
+
+const _tabular = [FontFeature.tabularFigures()];
 
 class PositionsPage extends StatelessWidget {
   const PositionsPage({super.key});
@@ -67,36 +74,75 @@ class _PositionsViewState extends State<_PositionsView> with SingleTickerProvide
     super.dispose();
   }
 
+  void _selectTab(int index) {
+    setState(() => _tabController.animateTo(index));
+    final bloc = context.read<PositionsBloc>();
+    if (index == 0) {
+      bloc.add(LoadOpenPositions());
+    } else {
+      bloc.add(LoadHistory());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(t.tr('positions')),
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: const Color(0xFFD4AF37),
-          tabs: [
-            Tab(text: t.tr('openTrades')),
-            Tab(text: t.tr('history')),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            PageHeader(title: t.tr('positions')),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: BlocBuilder<PositionsBloc, PositionsState>(
+                buildWhen: (a, b) => b is OpenPositionsLoaded || a is OpenPositionsLoaded,
+                builder: (context, state) {
+                  final count = state is OpenPositionsLoaded ? state.positions.length : null;
+                  return SegmentedToggle<int>(
+                    options: {
+                      0: count != null ? '${t.tr('openTrades')} · $count' : t.tr('openTrades'),
+                      1: t.tr('history'),
+                    },
+                    value: _tabController.index,
+                    onChanged: _selectTab,
+                  );
+                },
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                // The toggle above is the only way to switch, so each switch
+                // also loads that tab's data.
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _OpenPositionsTab(),
+                  _HistoryTab(),
+                ],
+              ),
+            ),
           ],
-          onTap: (index) {
-            final bloc = context.read<PositionsBloc>();
-            if (index == 0) {
-              bloc.add(LoadOpenPositions());
-            } else {
-              bloc.add(LoadHistory());
-            }
-          },
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _OpenPositionsTab(),
-          _HistoryTab(),
-        ],
-      ),
+    );
+  }
+}
+
+/// Error message with a retry button.
+class _ErrorView extends StatelessWidget {
+  const _ErrorView({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    return EmptyState(
+      icon: Icons.error_outline,
+      title: message,
+      action: OutlinedButton(onPressed: onRetry, child: Text(t.tr('retry'))),
     );
   }
 }
@@ -105,40 +151,21 @@ class _OpenPositionsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     return BlocBuilder<PositionsBloc, PositionsState>(
       builder: (context, state) {
         if (state is PositionsLoading) {
           return const Center(child: CircularProgressIndicator());
         }
         if (state is PositionsError) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.error_outline, color: Colors.red, size: 48),
-                const SizedBox(height: 12),
-                Text(state.message, style: const TextStyle(color: Colors.grey)),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: () => context.read<PositionsBloc>().add(LoadOpenPositions()),
-                  child: Text(t.tr('retry')),
-                ),
-              ],
-            ),
+          return _ErrorView(
+            message: state.message,
+            onRetry: () => context.read<PositionsBloc>().add(LoadOpenPositions()),
           );
         }
         if (state is OpenPositionsLoaded) {
           if (state.positions.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.inbox_outlined, size: 64, color: Colors.grey),
-                  const SizedBox(height: 12),
-                  Text(t.tr('noOpenPositions'), style: const TextStyle(color: Colors.grey, fontSize: 16)),
-                ],
-              ),
-            );
+            return EmptyState(icon: Icons.inbox_outlined, title: t.tr('noOpenPositions'));
           }
 
           // Calculate total P&L — fee-adjusted (real P/L − fee). Each position
@@ -150,56 +177,93 @@ class _OpenPositionsTab extends StatelessWidget {
             totalPnl += _netPnlFor(trade, state.livePnl[tradeId]);
           }
 
-          return Column(
-            children: [
-              // Summary bar
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: Theme.of(context).colorScheme.surface,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '${state.positions.length} ${t.tr('positionsCount')}',
-                      style: const TextStyle(color: Colors.grey, fontSize: 13),
-                    ),
-                    Row(
-                      children: [
-                        Text('${t.tr('pnl')}: ', style: const TextStyle(color: Colors.grey, fontSize: 13)),
-                        Text(
-                          '${totalPnl >= 0 ? '+' : ''}\$${totalPnl.toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                            color: totalPnl >= 0 ? Colors.green : Colors.red,
+          return RefreshIndicator(
+            onRefresh: () async {
+              context.read<PositionsBloc>().add(LoadOpenPositions());
+            },
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              itemCount: state.positions.length + 1, // +1 for the total card
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  // Total P/L summary
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: AppCard(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(t.tr('totalPnl'), style: TextStyle(fontSize: 13, color: c.muted)),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _signedMoney(totalPnl),
+                                  textDirection: TextDirection.ltr,
+                                  style: TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.pnl(totalPnl),
+                                    fontFeatures: _tabular,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          Text(
+                            '${state.positions.length} ${t.tr('positionsCount')}',
+                            style: TextStyle(color: c.muted, fontSize: 13),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
-              // Trade list
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: () async {
-                    context.read<PositionsBloc>().add(LoadOpenPositions());
-                  },
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(8),
-                    itemCount: state.positions.length,
-                    itemBuilder: (context, index) {
-                      final trade = state.positions[index];
-                      return _TradeCard(trade: trade, state: state);
-                    },
-                  ),
-                ),
-              ),
-            ],
+                  );
+                }
+                final trade = state.positions[index - 1];
+                return _TradeCard(trade: trade, state: state);
+              },
+            ),
           );
         }
         return const SizedBox();
       },
+    );
+  }
+}
+
+/// Small muted label over a value, one cell of the Open / Current / P&L row.
+class _Cell extends StatelessWidget {
+  const _Cell({required this.label, required this.value, required this.color, this.align = CrossAxisAlignment.start, this.bold = false});
+
+  final String label;
+  final String value;
+  final Color color;
+  final CrossAxisAlignment align;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: align,
+      children: [
+        Text(label, style: TextStyle(color: c.muted, fontSize: 11.5)),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: bold ? 15 : 14,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+              color: color,
+              fontFeatures: _tabular,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -213,6 +277,7 @@ class _TradeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     final tradeId = trade['id']?.toString() ?? '';
     final symbolName = trade['symbol']?['displayName'] ?? 'Unknown';
     final mtSymbol = trade['symbol']?['mtSymbol']?.toString() ?? '';
@@ -220,7 +285,6 @@ class _TradeCard extends StatelessWidget {
     final type = trade['type']?.toString() ?? 'BUY';
     // Show formula price (customerPrice) as the open price, not MT5 market price
     final customerPrice = double.tryParse(trade['customerPrice']?.toString() ?? '0') ?? 0;
-    final lotSize = trade['lotSize']?.toString() ?? '-';
     final isClosing = state.closingTradeId == tradeId;
 
     // Live P&L from WebSocket — fee-adjusted (real P/L − fee). Starts at −fee
@@ -234,115 +298,79 @@ class _TradeCard extends StatelessWidget {
     final displayCurrentPrice = liveFormulaPrice;
 
     final isBuy = type == 'BUY';
-    final pnlColor = unrealizedPnl >= 0 ? Colors.green : Colors.red;
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 6),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Row 1: Symbol + Type + Lot
+            // Row 1: Type + Symbol
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: isBuy ? Colors.green.withOpacity(0.15) : Colors.red.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+                StatusPill(label: type, color: isBuy ? c.buy : c.sell),
+                const SizedBox(width: 10),
+                Expanded(
                   child: Text(
-                    type,
-                    style: TextStyle(
-                      color: isBuy ? Colors.green : Colors.red,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11,
-                    ),
+                    symbolName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: c.text),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(symbolName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                const Spacer(),
-                const SizedBox(),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             // Row 2: Open Price | Current Price | P&L
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(t.tr('openLabel'), style: const TextStyle(color: Colors.grey, fontSize: 10)),
-                      Text(
-                        '\$${_formatPrice(customerPrice)}',
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Text(t.tr('current'), style: const TextStyle(color: Colors.grey, fontSize: 10)),
-                      Text(
-                        displayCurrentPrice != null
-                            ? '\$${_formatPrice(displayCurrentPrice)}'
-                            : '...',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 13,
-                          color: const Color(0xFFD4AF37),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(t.tr('pnl'), style: const TextStyle(color: Colors.grey, fontSize: 10)),
-                      Text(
-                        '${unrealizedPnl >= 0 ? '+' : ''}\$${unrealizedPnl.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                          fontFamily: 'monospace',
-                          color: pnlColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            // Row 3: Close button
-            Row(
-              children: [
-                const Spacer(),
-                SizedBox(
-                  height: 30,
-                  child: ElevatedButton(
-                    onPressed: isClosing
-                        ? null
-                        : () => _showCloseConfirmation(context, tradeId, symbolName),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red.withOpacity(0.15),
-                      foregroundColor: Colors.red,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: c.raised,
+                borderRadius: BorderRadius.circular(AppRadius.tile),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _Cell(
+                      label: t.tr('openLabel'),
+                      value: '\$${_formatPrice(customerPrice)}',
+                      color: c.text,
                     ),
-                    child: isClosing
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.red))
-                        : Text(t.tr('close'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: _Cell(
+                      label: t.tr('current'),
+                      value: displayCurrentPrice != null ? '\$${_formatPrice(displayCurrentPrice)}' : '...',
+                      color: c.goldText,
+                      align: CrossAxisAlignment.center,
+                    ),
+                  ),
+                  Expanded(
+                    child: _Cell(
+                      label: t.tr('pnl'),
+                      value: _signedMoney(unrealizedPnl),
+                      color: c.pnl(unrealizedPnl),
+                      align: CrossAxisAlignment.end,
+                      bold: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Row 3: Close button
+            OutlinedButton(
+              onPressed: isClosing
+                  ? null
+                  : () => _showCloseConfirmation(context, tradeId, symbolName),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: c.sell,
+                side: BorderSide(color: c.sell.withValues(alpha: 0.5)),
+                minimumSize: const Size.fromHeight(44),
+              ),
+              child: isClosing
+                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.sell))
+                  : Text(t.tr('closePosition'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             ),
           ],
         ),
@@ -352,6 +380,7 @@ class _TradeCard extends StatelessWidget {
 
   void _showCloseConfirmation(BuildContext context, String tradeId, String symbolName) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -362,13 +391,13 @@ class _TradeCard extends StatelessWidget {
             onPressed: () => Navigator.pop(ctx),
             child: Text(t.tr('cancel')),
           ),
-          ElevatedButton(
+          TextButton(
             onPressed: () {
               Navigator.pop(ctx);
               context.read<PositionsBloc>().add(ClosePositionRequested(tradeId));
             },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: Text(t.tr('close'), style: const TextStyle(color: Colors.white)),
+            style: TextButton.styleFrom(foregroundColor: c.sell),
+            child: Text(t.tr('close'), style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -397,20 +426,17 @@ class _HistoryTabState extends State<_HistoryTab> {
       firstDate: DateTime(2024),
       lastDate: now,
       builder: (context, child) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
+        // Gold selection in the picker; the rest comes from the app theme.
+        final c = context.colors;
+        final scheme = Theme.of(context).colorScheme;
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(
-                    primary: Color(0xFFD4AF37),
-                    onPrimary: Colors.black,
-                    surface: Color(0xFF1e293b),
-                  )
-                : const ColorScheme.light(
-                    primary: Color(0xFFD4AF37),
-                    onPrimary: Colors.black,
-                    surface: Colors.white,
-                  ),
+            colorScheme: scheme.copyWith(
+              primary: c.gold,
+              onPrimary: c.onGold,
+              surface: c.surface,
+              onSurface: c.text,
+            ),
           ),
           child: child!,
         );
@@ -430,84 +456,73 @@ class _HistoryTabState extends State<_HistoryTab> {
 
   String _formatDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
 
+  Widget _dateButton(AppColors c, {required DateTime? date, required String hint, required VoidCallback onTap}) {
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        side: BorderSide(color: c.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Icons.calendar_today_outlined, size: 16, color: c.goldText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  date != null ? _formatDate(date) : hint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: date != null ? c.text : c.muted, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     return Column(
       children: [
         // Date filter bar
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: Row(
             children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => _pickDate(true),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.calendar_today, size: 14, color: Color(0xFFD4AF37)),
-                        const SizedBox(width: 6),
-                        Text(
-                          _fromDate != null ? _formatDate(_fromDate!) : t.tr('from'),
-                          style: TextStyle(color: _fromDate != null ? (Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black87) : Colors.grey, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              Expanded(child: _dateButton(c, date: _fromDate, hint: t.tr('from'), onTap: () => _pickDate(true))),
               const SizedBox(width: 8),
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => _pickDate(false),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.calendar_today, size: 14, color: Color(0xFFD4AF37)),
-                        const SizedBox(width: 6),
-                        Text(
-                          _toDate != null ? _formatDate(_toDate!) : t.tr('to'),
-                          style: TextStyle(color: _toDate != null ? (Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black87) : Colors.grey, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              Expanded(child: _dateButton(c, date: _toDate, hint: t.tr('to'), onTap: () => _pickDate(false))),
               if (_fromDate != null || _toDate != null) ...[
                 const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: () {
-                    setState(() { _fromDate = null; _toDate = null; });
-                    _loadWithFilters();
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(8),
+                Material(
+                  color: c.sellSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () {
+                      setState(() { _fromDate = null; _toDate = null; });
+                      _loadWithFilters();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(13),
+                      child: Icon(Icons.close, size: 18, color: c.sell),
                     ),
-                    child: const Icon(Icons.close, size: 16, color: Colors.red),
                   ),
                 ),
               ],
             ],
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
         // Trade list
         Expanded(
           child: BlocBuilder<PositionsBloc, PositionsState>(
@@ -516,21 +531,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                 return const Center(child: CircularProgressIndicator());
               }
               if (state is PositionsError) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.error_outline, color: Colors.red, size: 48),
-                      const SizedBox(height: 12),
-                      Text(state.message, style: const TextStyle(color: Colors.grey)),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: _loadWithFilters,
-                        child: Text(t.tr('retry')),
-                      ),
-                    ],
-                  ),
-                );
+                return _ErrorView(message: state.message, onRetry: _loadWithFilters);
               }
               if (state is HistoryLoaded) {
                 final stats = state.stats;
@@ -541,81 +542,67 @@ class _HistoryTabState extends State<_HistoryTab> {
                 final closedCount = (stats['closedTradesCount'] as num?)?.toInt() ?? 0;
 
                 return ListView.builder(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   itemCount: state.trades.length + 1, // +1 for stats header
                   itemBuilder: (context, index) {
                     // First item = stats card
                     if (index == 0) {
                       return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           // Balance card
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: Theme.of(context).brightness == Brightness.dark
-                                    ? [const Color(0xFF1e293b), const Color(0xFF0f172a)]
-                                    : [Colors.white, const Color(0xFFF8F9FA)],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFD4AF37).withValues(alpha: 0.3)),
-                            ),
+                          AppCard(
+                            borderColor: c.gold.withValues(alpha: 0.35),
+                            padding: const EdgeInsets.all(18),
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(t.tr('balance'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                Text(t.tr('balance'), style: TextStyle(color: c.muted, fontSize: 13)),
                                 const SizedBox(height: 4),
                                 Text(
                                   '\$${balance.toStringAsFixed(2)}',
-                                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFFD4AF37), fontFamily: 'monospace'),
+                                  textDirection: TextDirection.ltr,
+                                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: c.goldText, fontFeatures: _tabular),
                                 ),
                                 const SizedBox(height: 4),
-                                Text('$closedCount ${t.tr('closedTrades')}', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                Text('$closedCount ${t.tr('closedTrades')}', style: TextStyle(color: c.muted, fontSize: 12.5)),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           // Stats grid
                           Row(
                             children: [
                               _StatCard(
                                 icon: Icons.arrow_downward,
-                                iconColor: Colors.green,
+                                iconColor: c.buy,
                                 label: t.tr('deposit'),
                                 value: '\$${deposit.toStringAsFixed(2)}',
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 10),
                               _StatCard(
                                 icon: Icons.arrow_upward,
-                                iconColor: Colors.red,
+                                iconColor: c.sell,
                                 label: t.tr('withdraw'),
                                 value: '\$${withdraw.toStringAsFixed(2)}',
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           // Full-width Total P/L card (commission hidden)
                           _StatCard(
                             icon: Icons.trending_up,
-                            iconColor: totalPnl >= 0 ? Colors.green : Colors.red,
+                            iconColor: c.pnl(totalPnl),
                             label: t.tr('totalPnl'),
-                            value: '${totalPnl >= 0 ? '+' : ''}\$${totalPnl.toStringAsFixed(2)}',
-                            valueColor: totalPnl >= 0 ? Colors.green : Colors.red,
+                            value: _signedMoney(totalPnl),
+                            valueColor: c.pnl(totalPnl),
                             fullWidth: true,
                           ),
                           const SizedBox(height: 12),
                           if (state.trades.isEmpty)
                             Padding(
-                              padding: const EdgeInsets.only(top: 32),
-                              child: Column(
-                                children: [
-                                  const Icon(Icons.history, size: 48, color: Colors.grey),
-                                  const SizedBox(height: 8),
-                                  Text(t.tr('noTradeHistory'), style: const TextStyle(color: Colors.grey, fontSize: 14)),
-                                ],
-                              ),
+                              padding: const EdgeInsets.only(top: 16),
+                              child: EmptyState(icon: Icons.history, title: t.tr('noTradeHistory')),
                             ),
                         ],
                       );
@@ -635,50 +622,66 @@ class _HistoryTabState extends State<_HistoryTab> {
                     final type = trade['type']?.toString() ?? 'BUY';
                     final isBuy = type == 'BUY';
 
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: AppCard(
+                        padding: const EdgeInsets.all(14),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Row(
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: isBuy ? Colors.green.withValues(alpha: 0.15) : Colors.red.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(4),
+                                StatusPill(label: type, color: isBuy ? c.buy : c.sell),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    symbolName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: c.text),
                                   ),
-                                  child: Text(type, style: TextStyle(color: isBuy ? Colors.green : Colors.red, fontWeight: FontWeight.bold, fontSize: 11)),
                                 ),
                                 const SizedBox(width: 8),
-                                Text(symbolName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                                const Spacer(),
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
                                     Text(
-                                      '${pnl >= 0 ? '+' : ''}\$${pnl.toStringAsFixed(2)}',
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pnl >= 0 ? Colors.green : Colors.red),
+                                      _signedMoney(pnl),
+                                      textDirection: TextDirection.ltr,
+                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: c.pnl(pnl), fontFeatures: _tabular),
                                     ),
                                     if (fee > 0)
                                       Text(
                                         '${t.tr('commission')}: -\$${fee.toStringAsFixed(2)}',
-                                        style: const TextStyle(color: Colors.grey, fontSize: 10),
+                                        style: TextStyle(color: c.muted, fontSize: 11),
                                       ),
                                   ],
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 10),
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('Open: \$${_formatPrice(customerPrice)}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                                Text('Close: \$${_formatPrice(closePrice)}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                                Text(
-                                  trade['closedAt'] != null ? DateTime.parse(trade['closedAt']).toLocal().toString().substring(0, 16) : '',
-                                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                                Expanded(
+                                  child: Text(
+                                    '${t.tr('openLabel')}: \$${_formatPrice(customerPrice)}',
+                                    style: TextStyle(color: c.muted, fontSize: 12.5, fontFeatures: _tabular),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    '${t.tr('close')}: \$${_formatPrice(closePrice)}',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: c.muted, fontSize: 12.5, fontFeatures: _tabular),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    trade['closedAt'] != null ? DateTime.parse(trade['closedAt']).toLocal().toString().substring(0, 16) : '',
+                                    textAlign: TextAlign.end,
+                                    textDirection: TextDirection.ltr,
+                                    style: TextStyle(color: c.muted, fontSize: 11.5),
+                                  ),
                                 ),
                               ],
                             ),
@@ -689,7 +692,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                   },
                 );
               }
-              return Center(child: Text(t.tr('tapHistoryToLoad')));
+              return EmptyState(icon: Icons.history, title: t.tr('tapHistoryToLoad'));
             },
           ),
         ),
@@ -717,39 +720,27 @@ class _StatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final card = Container(
-      width: fullWidth ? double.infinity : null,
+    final c = context.colors;
+    final card = AppCard(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1e293b) : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB)),
-      ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, size: 16, color: iconColor),
-          ),
-          const SizedBox(width: 8),
+          SymbolAvatar(icon: icon, color: iconColor, size: 34),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: const TextStyle(color: Colors.grey, fontSize: 10)),
+                Text(label, style: TextStyle(color: c.muted, fontSize: 12)),
                 const SizedBox(height: 2),
                 Text(
                   value,
+                  textDirection: TextDirection.ltr,
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: fullWidth ? 18 : 13,
-                    fontFamily: 'monospace',
-                    color: valueColor ?? Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: fullWidth ? 18 : 14,
+                    color: valueColor ?? c.text,
+                    fontFeatures: _tabular,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -759,8 +750,8 @@ class _StatCard extends StatelessWidget {
         ],
       ),
     );
-    // Inside a Row, _StatCard expects to be Expanded; standalone, wrap in
-    // SizedBox(width: double.infinity) is enough.
+    // Inside a Row, _StatCard expects to be Expanded; standalone it fills the
+    // parent Column's width.
     return fullWidth ? card : Expanded(child: card);
   }
 }

@@ -22,6 +22,14 @@ class AuthLoginRequested extends AuthEvent {
 
 class AuthLogoutRequested extends AuthEvent {}
 
+/// Phone signup finished and the tokens are stored.
+class AuthSessionStarted extends AuthEvent {
+  final Map<String, dynamic>? user;
+  AuthSessionStarted({this.user});
+  @override
+  List<Object?> get props => [user];
+}
+
 // States
 abstract class AuthState extends Equatable {
   @override
@@ -56,6 +64,12 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     on<AuthCheckStatus>(_onCheckStatus);
     on<AuthLoginRequested>(_onLogin);
     on<AuthLogoutRequested>(_onLogout);
+    on<AuthSessionStarted>(_onSessionStarted);
+  }
+
+  Future<void> _onSessionStarted(AuthSessionStarted event, Emitter<AuthState> emit) async {
+    await _wsClient.connect();
+    emit(AuthAuthenticated(user: event.user));
   }
 
   Future<void> _onCheckStatus(AuthCheckStatus event, Emitter<AuthState> emit) async {

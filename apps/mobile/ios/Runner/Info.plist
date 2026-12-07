@@ -45,5 +45,9 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose the picture of your FIB transfer to send with a deposit request.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a picture of your FIB transfer to send with a deposit request.</string>
 </dict>
 </plist>

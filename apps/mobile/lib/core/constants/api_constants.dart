@@ -16,6 +16,11 @@ class ApiConstants {
   static const String refresh = '/auth/refresh';
   static const String logout = '/auth/logout';
 
+  // Phone signup with an SMS code
+  static const String phoneRequestOtp = '/auth/phone/request-otp';
+  static const String phoneVerifyOtp = '/auth/phone/verify-otp';
+  static const String phoneRegister = '/auth/phone/register';
+
   // Users
   static const String profile = '/users/me';
 
@@ -53,4 +58,14 @@ class ApiConstants {
 
   // Blog
   static const String blog = '/blog';
+
+  // Wallet: deposits by FIB transfer and withdrawals
+  static const String wallet = '/wallet';
+  static const String walletDeposits = '/wallet/deposits';
+  static const String walletWithdrawals = '/wallet/withdrawals';
+  static String walletCancel(String id) => '/wallet/requests/$id/cancel';
+  static String walletReceipt(String id) => '/wallet/requests/$id/receipt';
+
+  // Gold prices set by the admin
+  static const String goldPrices = '/gold-prices';
 }

@@ -13,6 +13,11 @@ enum Role {
   SHOP
 }
 
+enum Gender {
+  MALE
+  FEMALE
+}
+
 enum TradeStatus {
   OPEN
   CLOSED
@@ -48,16 +53,38 @@ model User {
   otpExpiresAt DateTime? @map("otp_expires_at")
   refreshToken String?   @map("refresh_token") @db.Text
   language     String    @default("en")
+  gender       Gender?
+  age          Int?
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
-  balance       Balance?
-  trades        Trade[]
-  transactions  Transaction[]
-  debitCards    UserDebitCard[]
-  subscriptions Subscription[]
+  balance        Balance?
+  trades         Trade[]
+  transactions   Transaction[]
+  debitCards     UserDebitCard[]
+  subscriptions  Subscription[]
+  walletRequests WalletRequest[]
 
   @@map("users")
+}
+
+/// One row per phone number going through SMS signup:
+/// request-otp -> verify-otp -> register (the row is consumed on register).
+model PhoneOtp {
+  id          String    @id @default(uuid())
+  phone       String    @unique @db.VarChar(20)
+  codeHash    String    @map("code_hash") @db.VarChar(64)
+  expiresAt   DateTime  @map("expires_at")
+  attempts    Int       @default(0)
+  verifiedAt  DateTime? @map("verified_at")
+  consumedAt  DateTime? @map("consumed_at")
+  lastSentAt  DateTime? @map("last_sent_at")
+  sendCount   Int       @default(0) @map("send_count")
+  windowStart DateTime  @default(now()) @map("window_start")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("phone_otps")
 }
 
 model Balance {
@@ -72,25 +99,25 @@ model Balance {
 }
 
 model Symbol {
-  id              String   @id @default(uuid())
-  name            String
-  displayName     String   @map("display_name")
-  mtSymbol        String   @map("mt_symbol")
-  lotSize         Decimal  @map("lot_size") @db.Decimal(10, 4)
-  amount          Decimal  @db.Decimal(18, 2)
-  amountLabel     String?  @map("amount_label") @db.VarChar(200)
-  formula         String?  @map("formula") @db.VarChar(500)
+  id             String   @id @default(uuid())
+  name           String
+  displayName    String   @map("display_name")
+  mtSymbol       String   @map("mt_symbol")
+  lotSize        Decimal  @map("lot_size") @db.Decimal(10, 4)
+  amount         Decimal  @db.Decimal(18, 2)
+  amountLabel    String?  @map("amount_label") @db.VarChar(200)
+  formula        String?  @map("formula") @db.VarChar(500)
   // Legacy single-value commission (still used as fallback if user-tier values are zero)
-  commission      Decimal  @default(0) @db.Decimal(18, 2)
+  commission     Decimal  @default(0) @db.Decimal(18, 2)
   // New: per-role commissions. When non-zero these override `commission`.
-  commissionUser  Decimal  @default(0) @map("commission_user") @db.Decimal(18, 2)
-  commissionShop  Decimal  @default(0) @map("commission_shop") @db.Decimal(18, 2)
-  isTradable      Boolean  @default(false) @map("is_tradable")
-  isReadOnly      Boolean  @default(false) @map("is_read_only")
-  isDeleted       Boolean  @default(false) @map("is_deleted")
-  categoryId      String?  @map("category_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  commissionUser Decimal  @default(0) @map("commission_user") @db.Decimal(18, 2)
+  commissionShop Decimal  @default(0) @map("commission_shop") @db.Decimal(18, 2)
+  isTradable     Boolean  @default(false) @map("is_tradable")
+  isReadOnly     Boolean  @default(false) @map("is_read_only")
+  isDeleted      Boolean  @default(false) @map("is_deleted")
+  categoryId     String?  @map("category_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   trades   Trade[]
   category SymbolCategory? @relation(fields: [categoryId], references: [id])
@@ -100,15 +127,15 @@ model Symbol {
 }
 
 model SymbolCategory {
-  id         String   @id @default(uuid())
-  nameEn     String   @map("name_en") @db.VarChar(100)
-  nameAr     String   @map("name_ar") @db.VarChar(100)
-  nameCkb    String   @map("name_ckb") @db.VarChar(100)
-  order      Int      @default(0)
-  isActive   Boolean  @default(true) @map("is_active")
-  isDeleted  Boolean  @default(false) @map("is_deleted")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  id        String   @id @default(uuid())
+  nameEn    String   @map("name_en") @db.VarChar(100)
+  nameAr    String   @map("name_ar") @db.VarChar(100)
+  nameCkb   String   @map("name_ckb") @db.VarChar(100)
+  order     Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   symbols Symbol[]
 
@@ -116,30 +143,30 @@ model SymbolCategory {
 }
 
 model Trade {
-  id          String      @id @default(uuid())
-  userId      String      @map("user_id")
-  symbolId    String      @map("symbol_id")
-  type        TradeType
-  status      TradeStatus @default(OPEN)
-  lotSize     Decimal     @map("lot_size") @db.Decimal(10, 4)
-  openPrice     Decimal     @map("open_price") @db.Decimal(18, 6)
-  openBid       Decimal?    @map("open_bid") @db.Decimal(18, 6)
-  openAsk       Decimal?    @map("open_ask") @db.Decimal(18, 6)
-  closePrice    Decimal?    @map("close_price") @db.Decimal(18, 6)
-  customerClosePrice Decimal? @map("customer_close_price") @db.Decimal(18, 2)
-  customerPrice Decimal     @default(0) @map("customer_price") @db.Decimal(18, 2)
-  commission    Decimal     @default(0) @db.Decimal(18, 2)
+  id                 String      @id @default(uuid())
+  userId             String      @map("user_id")
+  symbolId           String      @map("symbol_id")
+  type               TradeType
+  status             TradeStatus @default(OPEN)
+  lotSize            Decimal     @map("lot_size") @db.Decimal(10, 4)
+  openPrice          Decimal     @map("open_price") @db.Decimal(18, 6)
+  openBid            Decimal?    @map("open_bid") @db.Decimal(18, 6)
+  openAsk            Decimal?    @map("open_ask") @db.Decimal(18, 6)
+  closePrice         Decimal?    @map("close_price") @db.Decimal(18, 6)
+  customerClosePrice Decimal?    @map("customer_close_price") @db.Decimal(18, 2)
+  customerPrice      Decimal     @default(0) @map("customer_price") @db.Decimal(18, 2)
+  commission         Decimal     @default(0) @db.Decimal(18, 2)
   // Amount actually debited from the user's balance when the trade was opened.
   // New model: 0 (opening no longer touches the balance — the fee is baked into P/L).
   // Legacy open trades: customerPrice (so closing still returns their escrow).
-  openDebit     Decimal     @default(0) @map("open_debit") @db.Decimal(18, 2)
-  profitLoss  Decimal?    @map("profit_loss") @db.Decimal(18, 2)
-  mtOrderId   String?     @map("mt_order_id")
-  mtAccountId String?     @map("mt_account_id")
-  openedAt    DateTime    @default(now()) @map("opened_at")
-  closedAt    DateTime?   @map("closed_at")
-  createdAt   DateTime    @default(now()) @map("created_at")
-  updatedAt   DateTime    @updatedAt @map("updated_at")
+  openDebit          Decimal     @default(0) @map("open_debit") @db.Decimal(18, 2)
+  profitLoss         Decimal?    @map("profit_loss") @db.Decimal(18, 2)
+  mtOrderId          String?     @map("mt_order_id")
+  mtAccountId        String?     @map("mt_account_id")
+  openedAt           DateTime    @default(now()) @map("opened_at")
+  closedAt           DateTime?   @map("closed_at")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
 
   user   User   @relation(fields: [userId], references: [id])
   symbol Symbol @relation(fields: [symbolId], references: [id])
@@ -150,17 +177,20 @@ model Trade {
 }
 
 model Transaction {
-  id        String          @id @default(uuid())
-  userId    String          @map("user_id")
-  type      TransactionType
-  amount    Decimal         @db.Decimal(18, 2)
-  tradeId   String?         @map("trade_id")
-  note      String?
-  createdAt DateTime        @default(now()) @map("created_at")
+  id              String          @id @default(uuid())
+  userId          String          @map("user_id")
+  type            TransactionType
+  amount          Decimal         @db.Decimal(18, 2)
+  tradeId         String?         @map("trade_id")
+  /// Set on balance changes made by a deposit or withdrawal request.
+  walletRequestId String?         @map("wallet_request_id")
+  note            String?
+  createdAt       DateTime        @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id])
 
   @@index([userId])
+  @@index([walletRequestId])
   @@map("transactions")
 }
 
@@ -204,17 +234,17 @@ model Slideshow {
 /// When purchased, the user's balance is virtually boosted by
 /// `percentage`% of their balance at purchase time, for `durationHours`.
 model DebitCard {
-  id             String   @id @default(uuid())
-  nameEn         String   @map("name_en") @db.VarChar(150)
-  nameAr         String   @map("name_ar") @db.VarChar(150)
-  nameCkb        String   @map("name_ckb") @db.VarChar(150)
-  percentage     Decimal  @db.Decimal(8, 2) // e.g. 25.00 = +25 %
-  price          Decimal  @db.Decimal(18, 2) // fee paid to admin (USD)
-  durationHours  Int      @map("duration_hours")
-  isActive       Boolean  @default(true) @map("is_active")
-  isDeleted      Boolean  @default(false) @map("is_deleted")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id            String   @id @default(uuid())
+  nameEn        String   @map("name_en") @db.VarChar(150)
+  nameAr        String   @map("name_ar") @db.VarChar(150)
+  nameCkb       String   @map("name_ckb") @db.VarChar(150)
+  percentage    Decimal  @db.Decimal(8, 2) // e.g. 25.00 = +25 %
+  price         Decimal  @db.Decimal(18, 2) // fee paid to admin (USD)
+  durationHours Int      @map("duration_hours")
+  isActive      Boolean  @default(true) @map("is_active")
+  isDeleted     Boolean  @default(false) @map("is_deleted")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
   purchases UserDebitCard[]
 
@@ -224,16 +254,16 @@ model DebitCard {
 /// One row per purchase. Snapshots the user's balance at purchase time so
 /// the bonus amount stays stable for the duration even if balance changes.
 model UserDebitCard {
-  id              String   @id @default(uuid())
-  userId          String   @map("user_id")
-  debitCardId     String   @map("debit_card_id")
-  pricePaid       Decimal  @map("price_paid") @db.Decimal(18, 2)
-  percentage      Decimal  @db.Decimal(8, 2)
-  bonusAmount     Decimal  @map("bonus_amount") @db.Decimal(18, 2) // snapshot of (balance * percentage)
-  durationHours   Int      @map("duration_hours")
-  purchasedAt     DateTime @default(now()) @map("purchased_at")
-  expiresAt       DateTime @map("expires_at")
-  createdAt       DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  debitCardId   String   @map("debit_card_id")
+  pricePaid     Decimal  @map("price_paid") @db.Decimal(18, 2)
+  percentage    Decimal  @db.Decimal(8, 2)
+  bonusAmount   Decimal  @map("bonus_amount") @db.Decimal(18, 2) // snapshot of (balance * percentage)
+  durationHours Int      @map("duration_hours")
+  purchasedAt   DateTime @default(now()) @map("purchased_at")
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
 
   user      User      @relation(fields: [userId], references: [id])
   debitCard DebitCard @relation(fields: [debitCardId], references: [id])
@@ -262,16 +292,126 @@ model BlogPost {
 /// One row per user subscription purchase. While `expiresAt` is in the future
 /// the user has access to BlogPosts.
 model Subscription {
-  id          String   @id @default(uuid())
-  userId      String   @map("user_id")
-  pricePaid   Decimal  @map("price_paid") @db.Decimal(18, 2)
-  startsAt    DateTime @default(now()) @map("starts_at")
-  expiresAt   DateTime @map("expires_at")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  pricePaid Decimal  @map("price_paid") @db.Decimal(18, 2)
+  startsAt  DateTime @default(now()) @map("starts_at")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([expiresAt])
   @@map("subscriptions")
+}
+
+// ── Wallet: deposits by FIB transfer and withdrawals, checked by an admin ──
+
+enum WalletRequestType {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+enum WalletRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  CANCELLED
+}
+
+/// A deposit (the user sent money by FIB and uploaded the receipt) or a
+/// withdrawal request. The admin can move it between PENDING, APPROVED and
+/// DECLINED at any time and settle the amount; `appliedAmount` is what the
+/// request currently adds to the balance (deposit, while approved) or holds
+/// from it (withdrawal, while pending or approved).
+model WalletRequest {
+  id              String              @id @default(uuid())
+  userId          String              @map("user_id")
+  type            WalletRequestType
+  status          WalletRequestStatus @default(PENDING)
+  /// What the user wrote: the amount sent (deposit) or asked for (withdrawal).
+  requestedAmount Decimal             @map("requested_amount") @db.Decimal(18, 2)
+  /// The amount the admin settles on. Starts as requestedAmount.
+  amount          Decimal             @db.Decimal(18, 2)
+  appliedAmount   Decimal             @default(0) @map("applied_amount") @db.Decimal(18, 2)
+  /// Deposit receipt file name in the private storage folder.
+  receiptFile     String?             @map("receipt_file") @db.VarChar(100)
+  /// Withdrawal: the FIB number or account the money goes to, and its holder.
+  payoutAccount   String?             @map("payout_account") @db.VarChar(50)
+  payoutName      String?             @map("payout_name") @db.VarChar(100)
+  userNote        String?             @map("user_note") @db.VarChar(500)
+  adminNote       String?             @map("admin_note") @db.VarChar(500)
+  reviewedById    String?             @map("reviewed_by_id")
+  reviewedAt      DateTime?           @map("reviewed_at")
+  /// Bumped on every change, so two admins cannot overwrite each other.
+  version         Int                 @default(0)
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  user User               @relation(fields: [userId], references: [id])
+  logs WalletRequestLog[]
+
+  @@index([userId, createdAt])
+  @@index([type, status, createdAt])
+  @@map("wallet_requests")
+}
+
+/// One row per change of a wallet request: who, from which status to which,
+/// the amount and what it did to the balance.
+model WalletRequestLog {
+  id           String               @id @default(uuid())
+  requestId    String               @map("request_id")
+  actorId      String?              @map("actor_id")
+  actorRole    String               @map("actor_role") @db.VarChar(10)
+  fromStatus   WalletRequestStatus? @map("from_status")
+  toStatus     WalletRequestStatus  @map("to_status")
+  amount       Decimal              @db.Decimal(18, 2)
+  balanceDelta Decimal              @map("balance_delta") @db.Decimal(18, 2)
+  note         String?              @db.VarChar(500)
+  createdAt    DateTime             @default(now()) @map("created_at")
+
+  request WalletRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("wallet_request_logs")
+}
+
+// ── Gold prices set by hand in the admin panel, shown in groups ──
+
+model GoldPriceGroup {
+  id        String   @id @default(uuid())
+  nameEn    String   @map("name_en") @db.VarChar(100)
+  nameAr    String?  @map("name_ar") @db.VarChar(100)
+  nameCkb   String?  @map("name_ckb") @db.VarChar(100)
+  /// What one price is for: GRAM, MITHQAL, OUNCE, KG or PIECE.
+  unit      String   @default("MITHQAL") @db.VarChar(10)
+  order     Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items GoldPriceItem[]
+
+  @@map("gold_price_groups")
+}
+
+model GoldPriceItem {
+  id        String   @id @default(uuid())
+  groupId   String   @map("group_id")
+  nameEn    String   @map("name_en") @db.VarChar(100)
+  nameAr    String?  @map("name_ar") @db.VarChar(100)
+  nameCkb   String?  @map("name_ckb") @db.VarChar(100)
+  price     Decimal  @db.Decimal(18, 2)
+  /// Optional product picture, uploaded through POST /gold-prices/image.
+  imageUrl  String?  @map("image_url") @db.VarChar(191)
+  order     Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  group GoldPriceGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+  @@map("gold_price_items")
 }

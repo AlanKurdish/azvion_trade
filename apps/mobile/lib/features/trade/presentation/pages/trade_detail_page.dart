@@ -4,6 +4,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../bloc/trade_bloc.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 
 class TradeDetailPage extends StatelessWidget {
@@ -63,6 +65,8 @@ class _TradeDetailView extends StatelessWidget {
   }
 
   Widget _buildBody(BuildContext context, String mtSymbol, double commission) {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
 
     return PopScope(
       onPopInvokedWithResult: (didPop, result) {
@@ -79,12 +83,12 @@ class _TradeDetailView extends StatelessWidget {
             if (state is TradeReady) {
               if (state.errorMessage != null) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(state.errorMessage!), backgroundColor: Colors.red),
+                  SnackBar(content: Text(state.errorMessage!), backgroundColor: c.sell),
                 );
               }
               if (state.successMessage != null) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(state.successMessage!), backgroundColor: Colors.green),
+                  SnackBar(content: Text(state.successMessage!), backgroundColor: c.buy),
                 );
                 // Navigate back and switch to Positions tab
                 if (state.successMessage!.contains('opened') || state.successMessage!.contains('سەرکەوتوویی') || state.successMessage!.contains('بنجاح')) {
@@ -100,230 +104,179 @@ class _TradeDetailView extends StatelessWidget {
             }
 
             final tradeReady = state is TradeReady ? state : null;
-            final openTrades = tradeReady?.openTrades ?? [];
             final liveBid = tradeReady?.liveBid;
             final liveAsk = tradeReady?.liveAsk;
             final liveFormulaPrice = tradeReady?.liveFormulaPrice;
             final isBuying = tradeReady?.isBuying ?? false;
             final hasFormula = liveFormulaPrice != null;
+            final hasLive = hasFormula || liveBid != null || liveAsk != null;
+            final livePrice = liveFormulaPrice ?? 0.0;
+            final liveTotalCost = livePrice + commission;
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Symbol info + live price card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        children: [
-                          const Icon(Icons.monetization_on, size: 48, color: Color(0xFFD4AF37)),
-                          const SizedBox(height: 12),
-                          Text(
-                            symbol['displayName'] ?? '',
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(mtSymbol, style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                          const SizedBox(height: 16),
-
-                          // Live price display — SELL + BUY side by side
-                          if (hasFormula || liveBid != null || liveAsk != null) ...[
-                            Builder(builder: (ctx) {
-                              final mid = liveFormulaPrice ?? liveAsk ?? liveBid ?? 0;
-                              // Spread = commission (matches what the user pays
-                              // vs. what they'd get back closing immediately).
-                              final sellPrice = mid;
-                              final buyPrice = mid + commission;
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.surface,
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: _BigPrice(
-                                        label: AppLocalizations.of(context).tr('sell'),
-                                        value: formatPrice(sellPrice),
-                                        color: Colors.red,
-                                      ),
-                                    ),
-                                    Container(
-                                      width: 1, height: 50,
-                                      color: Colors.grey.withValues(alpha: 0.25),
-                                    ),
-                                    Expanded(
-                                      child: _BigPrice(
-                                        label: AppLocalizations.of(context).tr('buy'),
-                                        value: formatPrice(buyPrice),
-                                        color: Colors.green,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }),
-                          ] else
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.surface,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+            return Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Symbol info + live price card
+                        AppCard(
+                          radius: AppRadius.hero,
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
                                 children: [
-                                  const SizedBox(
-                                    width: 12, height: 12,
-                                    child: CircularProgressIndicator(strokeWidth: 1.5),
+                                  SymbolAvatar(icon: Icons.monetization_on_outlined, color: c.goldText, size: 48),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          symbol['displayName'] ?? '',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: c.text),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          mtSymbol,
+                                          textDirection: TextDirection.ltr,
+                                          style: TextStyle(color: c.muted, fontSize: 12.5),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  const Text('Connecting to live prices...', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                                  if (hasLive) ...[
+                                    const SizedBox(width: 8),
+                                    StatusPill(label: t.tr('live'), color: c.buy, dot: true),
+                                  ],
                                 ],
                               ),
-                            ),
-                        ],
+                              const SizedBox(height: 16),
+
+                              // Live price display — SELL + BUY side by side
+                              if (hasLive)
+                                Builder(builder: (ctx) {
+                                  final mid = liveFormulaPrice ?? liveAsk ?? liveBid ?? 0;
+                                  // Spread = commission (matches what the user pays
+                                  // vs. what they'd get back closing immediately).
+                                  final sellPrice = mid;
+                                  final buyPrice = mid + commission;
+                                  return Row(
+                                    children: [
+                                      Expanded(
+                                        child: PriceTile(
+                                          label: t.tr('sell'),
+                                          value: formatPrice(sellPrice),
+                                          color: c.sell,
+                                          large: true,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: PriceTile(
+                                          label: t.tr('buy'),
+                                          value: formatPrice(buyPrice),
+                                          color: c.buy,
+                                          large: true,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                })
+                              else
+                                Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: c.raised,
+                                    borderRadius: BorderRadius.circular(AppRadius.control),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 1.6, color: c.goldText),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Flexible(
+                                        child: Text(t.tr('waitingPrice'), style: TextStyle(color: c.muted, fontSize: 13)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Trade info card — uses live formula price
+                        AppCard(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(t.tr('buyPrice'), style: TextStyle(fontSize: 14, color: c.muted)),
+                              ),
+                              Text(
+                                liveFormulaPrice != null ? '\$${liveTotalCost.toStringAsFixed(2)}' : '...',
+                                textDirection: TextDirection.ltr,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: c.goldText,
+                                  fontSize: 20,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        InlineNote(text: t.tr('viewPositions')),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Buy button, pinned to the foot of the screen
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                        onPressed: (isBuying || liveFormulaPrice == null)
+                            ? null
+                            : () {
+                                context.read<TradeBloc>().add(OpenTradeRequested(symbol['id']));
+                              },
+                        icon: isBuying
+                            ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.muted))
+                            : const Icon(Icons.shopping_cart_outlined, size: 20),
+                        label: Text(
+                          isBuying
+                              ? t.tr('openingTrade')
+                              : liveFormulaPrice != null
+                                  ? '${t.tr('buy')} · \$${liveTotalCost.toStringAsFixed(2)}'
+                                  : t.tr('waitingPrice'),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-
-                  // Trade info card — uses live formula price
-                  Builder(builder: (context) {
-                    final livePrice = liveFormulaPrice ?? 0.0;
-                    final liveTotalCost = livePrice + commission;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              children: [
-                                _infoRow(
-                                  AppLocalizations.of(context).tr('buyPrice'),
-                                  liveFormulaPrice != null ? '\$${liveTotalCost.toStringAsFixed(2)}' : '...',
-                                  valueStyle: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFD4AF37), fontSize: 18),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Buy button
-                        SizedBox(
-                          height: 50,
-                          child: ElevatedButton.icon(
-                            onPressed: (isBuying || liveFormulaPrice == null)
-                                ? null
-                                : () {
-                                    context.read<TradeBloc>().add(OpenTradeRequested(symbol['id']));
-                                  },
-                            icon: isBuying
-                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                : const Icon(Icons.shopping_cart, color: Colors.white),
-                            label: Text(
-                              isBuying
-                                  ? AppLocalizations.of(context).tr('openingTrade')
-                                  : liveFormulaPrice != null
-                                      ? '${AppLocalizations.of(context).tr('buy')} (\$${liveTotalCost.toStringAsFixed(2)})'
-                                      : AppLocalizations.of(context).tr('waitingPrice'),
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFD4AF37),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  }),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.info_outline, size: 16, color: Colors.grey),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            AppLocalizations.of(context).tr('viewPositions'),
-                            style: const TextStyle(color: Colors.grey, fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             );
           },
         ),
       ),
-    );
-  }
-
-  Widget _infoRow(String label, String value, {TextStyle? valueStyle}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(color: Colors.grey)),
-          Text(value, style: valueStyle ?? const TextStyle(fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-}
-
-/// SELL / BUY price column used in the big live-price card on TradeDetailPage.
-class _BigPrice extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-  const _BigPrice({required this.label, required this.value, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: color,
-              letterSpacing: 0.5,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            color: color,
-            fontFamily: 'monospace',
-          ),
-        ),
-      ],
     );
   }
 }

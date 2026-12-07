@@ -7,8 +7,12 @@ import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/constants/api_constants.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../debit_cards/presentation/debit_cards_page.dart';
+import '../../../gold_prices/presentation/gold_prices_page.dart';
+import '../../../wallet/presentation/wallet_page.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
@@ -113,88 +117,73 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     return BlocProvider(
       create: (_) => sl<DashboardBloc>()..add(LoadDashboard()),
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(t.tr('dashboard')),
-          actions: [
-            Container(
-              margin: const EdgeInsets.only(right: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: _onlineCount > 0 ? Colors.green.withOpacity(0.15) : Colors.grey.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 7, height: 7,
-                    decoration: BoxDecoration(
-                      color: _onlineCount > 0 ? Colors.green : Colors.grey,
-                      shape: BoxShape.circle,
-                      boxShadow: _onlineCount > 0
-                          ? [BoxShadow(color: Colors.green.withOpacity(0.5), blurRadius: 4)]
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$_onlineCount ${t.tr('online')}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: _onlineCount > 0 ? Colors.green : Colors.grey,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        body: BlocBuilder<DashboardBloc, DashboardState>(
-          builder: (context, state) {
-            if (state is DashboardLoading) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (state is DashboardError) {
-              return Center(child: Text(state.message));
-            }
-            if (state is DashboardLoaded) {
-              return RefreshIndicator(
-                onRefresh: () async {
-                  context.read<DashboardBloc>().add(LoadDashboard());
-                  await Future.wait([_loadSlides(), _loadCards()]);
-                },
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (_slides.isNotEmpty) ...[
-                      _buildSlideshow(),
-                      const SizedBox(height: 16),
-                    ],
-                    _buildMarketStatusCard(),
-                    const SizedBox(height: 16),
-                    _buildBalanceCard(context, state),
-                    const SizedBox(height: 16),
-                    _buildDebitCardsSection(context),
-                    const SizedBox(height: 16),
-                    _buildPnlCard(context, state),
-                    const SizedBox(height: 16),
-                    _buildStatsRow(state),
-                  ],
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PageHeader(
+                title: t.tr('dashboard'),
+                trailing: StatusPill(
+                  label: '$_onlineCount ${t.tr('online')}',
+                  color: _onlineCount > 0 ? c.buy : c.muted,
+                  dot: true,
                 ),
-              );
-            }
-            return const SizedBox();
-          },
+              ),
+              Expanded(
+                child: BlocBuilder<DashboardBloc, DashboardState>(
+                  builder: (context, state) {
+                    if (state is DashboardLoading) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (state is DashboardError) {
+                      return EmptyState(icon: Icons.error_outline, title: state.message);
+                    }
+                    if (state is DashboardLoaded) {
+                      return RefreshIndicator(
+                        onRefresh: () async {
+                          context.read<DashboardBloc>().add(LoadDashboard());
+                          await Future.wait([_loadSlides(), _loadCards()]);
+                        },
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                          children: [
+                            _buildBalanceCard(context, state),
+                            const SizedBox(height: 12),
+                            _buildMarketStatusCard(),
+                            const SizedBox(height: 12),
+                            _buildGoldPricesCard(),
+                            if (_slides.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _buildSlideshow(),
+                            ],
+                            const SizedBox(height: 12),
+                            _buildStatsRow(state),
+                            const SizedBox(height: 12),
+                            _buildDebitCardsSection(context),
+                            const SizedBox(height: 12),
+                            _buildClosedCard(state),
+                          ],
+                        ),
+                      );
+                    }
+                    return const SizedBox();
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildSlideshow() {
+    final c = context.colors;
     return Column(
       children: [
         SizedBox(
@@ -213,8 +202,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 child: Container(
                   margin: const EdgeInsets.symmetric(horizontal: 2),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.3)),
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    border: Border.all(color: c.border),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: Stack(
@@ -224,8 +213,8 @@ class _DashboardPageState extends State<DashboardPage> {
                         _resolveImageUrl(slide['imageUrl'] ?? ''),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => Container(
-                          color: Theme.of(context).cardTheme.color,
-                          child: const Center(child: Icon(Icons.image, color: Colors.grey, size: 40)),
+                          color: c.raised,
+                          child: Center(child: Icon(Icons.image_outlined, color: c.muted, size: 40)),
                         ),
                       ),
                       if (hasTitle || hasDesc)
@@ -233,11 +222,12 @@ class _DashboardPageState extends State<DashboardPage> {
                           bottom: 0, left: 0, right: 0,
                           child: Container(
                             padding: const EdgeInsets.all(12),
+                            // Scrim over a photo: dark and white in both themes.
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
                                 begin: Alignment.bottomCenter,
                                 end: Alignment.topCenter,
-                                colors: [Colors.black.withOpacity(0.7), Colors.transparent],
+                                colors: [Colors.black.withValues(alpha: 0.7), Colors.transparent],
                               ),
                             ),
                             child: Column(
@@ -247,12 +237,12 @@ class _DashboardPageState extends State<DashboardPage> {
                                 if (hasTitle)
                                   Text(
                                     slide['title'],
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
                                   ),
                                 if (hasDesc)
                                   Text(
                                     slide['description'],
-                                    style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 11),
+                                    style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12),
                                     maxLines: 1, overflow: TextOverflow.ellipsis,
                                   ),
                               ],
@@ -271,13 +261,14 @@ class _DashboardPageState extends State<DashboardPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(_slides.length, (i) {
-              return Container(
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
                 width: _currentSlide == i ? 20 : 6,
                 height: 6,
                 margin: const EdgeInsets.symmetric(horizontal: 3),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(3),
-                  color: _currentSlide == i ? const Color(0xFFD4AF37) : Colors.grey.withOpacity(0.3),
+                  color: _currentSlide == i ? c.gold : c.border,
                 ),
               );
             }),
@@ -289,227 +280,414 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Widget _buildBalanceCard(BuildContext context, DashboardLoaded state) {
     final t = AppLocalizations.of(context);
+    final colors = context.colors;
     final bonus = _activeCards.fold<double>(
       0,
       (sum, c) => sum + (double.tryParse(c['bonusAmount']?.toString() ?? '0') ?? 0),
     );
     final effective = state.balance + bonus;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(t.tr('accountBalance'),
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Colors.grey)),
-            const SizedBox(height: 8),
-            Text(
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.hero),
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+          colors: [colors.gold, Color.lerp(colors.gold, colors.onGold, 0.14)!],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  t.tr('accountBalance'),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: colors.onGold.withValues(alpha: 0.72)),
+                ),
+              ),
+              InkWell(
+                onTap: _openWallet,
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        t.tr('wallet'),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: colors.onGold),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 18, color: colors.onGold),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
               '\$${effective.toStringAsFixed(2)}',
-              style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+              textDirection: TextDirection.ltr,
+              style: TextStyle(
+                fontSize: 34,
+                fontWeight: FontWeight.w800,
+                height: 1.1,
+                color: colors.onGold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
-            if (bonus > 0) ...[
-              const SizedBox(height: 4),
-              Row(
+          ),
+          if (bonus > 0) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: colors.onGold.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.credit_card, size: 14, color: Color(0xFFD4AF37)),
+                  Icon(Icons.credit_card, size: 14, color: colors.onGold),
                   const SizedBox(width: 6),
-                  Text(
-                    '${t.tr('bonusBalance')}: +\$${bonus.toStringAsFixed(2)}',
-                    style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.w600, fontSize: 12),
+                  Flexible(
+                    child: Text(
+                      '${t.tr('bonusBalance')}: +\$${bonus.toStringAsFixed(2)}',
+                      style: TextStyle(color: colors.onGold, fontWeight: FontWeight.w600, fontSize: 12),
+                    ),
                   ),
                 ],
               ),
-            ],
+            ),
           ],
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: _heroButton(
+                  icon: Icons.south_west_rounded,
+                  label: t.tr('deposit'),
+                  filled: true,
+                  onTap: () => _openWallet(WalletAction.deposit),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _heroButton(
+                  icon: Icons.north_east_rounded,
+                  label: t.tr('withdraw'),
+                  onTap: () => _openWallet(WalletAction.withdraw),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openWallet([WalletAction? action]) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => WalletPage(startWith: action)));
+  }
+
+  /// Deposit / Withdraw on the gold card: graphite fill, or a graphite outline.
+  Widget _heroButton({required IconData icon, required String label, required VoidCallback onTap, bool filled = false}) {
+    final c = context.colors;
+    final fg = filled ? c.gold : c.onGold;
+    return Material(
+      color: filled ? c.onGold : c.onGold.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        side: filled ? BorderSide.none : BorderSide(color: c.onGold.withValues(alpha: 0.35)),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14.5)),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildGoldPricesCard() {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldPricesPage())),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(color: c.goldSoft, borderRadius: BorderRadius.circular(AppRadius.tile)),
+            child: Icon(Icons.diamond_outlined, color: c.goldText, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t.tr('goldPrices'), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: c.text)),
+                const SizedBox(height: 2),
+                Text(t.tr('goldPricesTeaser'), style: TextStyle(fontSize: 12.5, color: c.muted)),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: c.muted),
+        ],
       ),
     );
   }
 
   Widget _buildDebitCardsSection(BuildContext context) {
     final t = AppLocalizations.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.credit_card, color: Color(0xFFD4AF37), size: 20),
-                const SizedBox(width: 8),
-                Expanded(child: Text(t.tr('debitCards'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
-                TextButton(
-                  onPressed: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const DebitCardsPage()),
-                    );
-                    _loadCards();
-                  },
-                  child: const Text('+', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 22, fontWeight: FontWeight.bold)),
+    final c = context.colors;
+    return AppCard(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.credit_card, color: c.goldText, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  t.tr('debitCards'),
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: c.text),
                 ),
-              ],
-            ),
-            if (_activeCards.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(t.tr('noActiveCards'), style: const TextStyle(color: Colors.grey, fontSize: 12)),
-              )
-            else
-              ..._activeCards.map((m) {
-                final card = m['debitCard'] as Map<String, dynamic>;
-                final bonus = double.tryParse(m['bonusAmount']?.toString() ?? '0') ?? 0;
-                final pct = double.tryParse(m['percentage']?.toString() ?? '0') ?? 0;
-                final expiresAt = DateTime.tryParse(m['expiresAt']?.toString() ?? '');
-                final remaining = expiresAt == null
-                    ? '—'
-                    : (() {
-                        final mins = expiresAt.difference(DateTime.now()).inMinutes;
-                        if (mins <= 0) return 'expired';
-                        final h = mins ~/ 60;
-                        final mm = mins % 60;
-                        if (h > 0) return '${h}h ${mm}m';
-                        return '${mm}m';
-                      })();
-                final isLow = remaining != 'expired' && (expiresAt?.difference(DateTime.now()).inMinutes ?? 99) < 60;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(card['nameEn']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                            Text(
-                              '${pct.toStringAsFixed(0)}%  •  +\$${bonus.toStringAsFixed(2)}',
-                              style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 11, fontWeight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Row(
+              ),
+              TextButton(
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const DebitCardsPage()),
+                  );
+                  _loadCards();
+                },
+                child: Text(t.tr('buyCard')),
+              ),
+            ],
+          ),
+          if (_activeCards.isEmpty)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 4, end: 8),
+              child: Text(t.tr('noActiveCards'), style: TextStyle(color: c.muted, fontSize: 13)),
+            )
+          else
+            ..._activeCards.map((m) {
+              final card = m['debitCard'] as Map<String, dynamic>;
+              final bonus = double.tryParse(m['bonusAmount']?.toString() ?? '0') ?? 0;
+              final pct = double.tryParse(m['percentage']?.toString() ?? '0') ?? 0;
+              final expiresAt = DateTime.tryParse(m['expiresAt']?.toString() ?? '');
+              final remaining = expiresAt == null
+                  ? '—'
+                  : (() {
+                      final mins = expiresAt.difference(DateTime.now()).inMinutes;
+                      if (mins <= 0) return 'expired';
+                      final h = mins ~/ 60;
+                      final mm = mins % 60;
+                      if (h > 0) return '${h}h ${mm}m';
+                      return '${mm}m';
+                    })();
+              final isLow = remaining != 'expired' && (expiresAt?.difference(DateTime.now()).inMinutes ?? 99) < 60;
+              final timeColor = isLow ? c.warning : c.buy;
+              return Container(
+                margin: const EdgeInsetsDirectional.only(top: 8, end: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: c.raised,
+                  borderRadius: BorderRadius.circular(AppRadius.tile),
+                ),
+                child: Row(
+                  children: [
+                    SymbolAvatar(icon: Icons.credit_card, color: c.goldText, size: 38),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.access_time, size: 14, color: isLow ? Colors.amber : Colors.green),
-                          const SizedBox(width: 4),
-                          Text(remaining, style: TextStyle(fontSize: 12, color: isLow ? Colors.amber : Colors.green, fontWeight: FontWeight.bold)),
+                          Text(
+                            card['nameEn']?.toString() ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: c.text),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${pct.toStringAsFixed(0)}%  •  +\$${bonus.toStringAsFixed(2)}',
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(color: c.goldText, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                );
-              }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPnlCard(BuildContext context, DashboardLoaded state) {
-    final t = AppLocalizations.of(context);
-    final isProfit = state.monthlyPnl >= 0;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(t.tr('monthlyPnl'),
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Colors.grey)),
-            const SizedBox(height: 8),
-            Text(
-              '${isProfit ? '+' : ''}\$${state.monthlyPnl.toStringAsFixed(2)}',
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: isProfit ? Colors.green : Colors.red,
-                    fontWeight: FontWeight.bold,
-                  ),
-            ),
-          ],
-        ),
+                    ),
+                    Icon(Icons.access_time, size: 14, color: timeColor),
+                    const SizedBox(width: 4),
+                    Text(
+                      remaining,
+                      style: TextStyle(fontSize: 12, color: timeColor, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
       ),
     );
   }
 
   Widget _buildMarketStatusCard() {
     final t = AppLocalizations.of(context);
+    final c = context.colors;
     final isOpen = _isMarketOpen;
     final hasData = _symbolTradeMode.isNotEmpty;
-    final color = hasData ? (isOpen ? Colors.green : Colors.red) : Colors.grey;
-    return Card(
-      color: color.withOpacity(0.05),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: color.withOpacity(0.3)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              width: 10, height: 10,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-                boxShadow: hasData
-                    ? [BoxShadow(color: color.withOpacity(0.5), blurRadius: 6)]
-                    : null,
-              ),
+    final color = hasData ? (isOpen ? c.buy : c.sell) : c.muted;
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 10, height: 10,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: hasData ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)] : null,
             ),
-            const SizedBox(width: 10),
-            Text(
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
               hasData
                   ? (isOpen ? t.tr('marketOpen') : t.tr('marketClosed'))
                   : t.tr('waitingMarketData'),
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
-                color: color,
-              ),
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: hasData ? color : c.muted),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildStatsRow(DashboardLoaded state) {
     final t = AppLocalizations.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(Icons.trending_up, color: Color(0xFFD4AF37)),
-                  const SizedBox(height: 8),
-                  Text('${state.openTradesCount}',
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-                  Text(t.tr('openTrades'), style: const TextStyle(color: Colors.grey)),
-                ],
+    final c = context.colors;
+    final isProfit = state.monthlyPnl >= 0;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _StatCard(
+              icon: Icons.show_chart,
+              iconColor: c.pnl(state.monthlyPnl),
+              label: t.tr('monthlyPnl'),
+              value: '${isProfit ? '+' : ''}\$${state.monthlyPnl.toStringAsFixed(2)}',
+              valueColor: isProfit ? c.buy : c.sell,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _StatCard(
+              icon: Icons.trending_up,
+              iconColor: c.goldText,
+              label: t.tr('openTrades'),
+              value: '${state.openTradesCount}',
+              valueColor: c.text,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClosedCard(DashboardLoaded state) {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
+    return AppCard(
+      child: Row(
+        children: [
+          SymbolAvatar(icon: Icons.history, color: c.silver, size: 42),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t.tr('thisMonth'), style: TextStyle(fontSize: 13, color: c.muted)),
+                const SizedBox(height: 2),
+                Text(
+                  '${state.closedTradesCount} ${t.tr('closedTrades')}',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One figure with a label, for the 2-up row.
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.value,
+    required this.valueColor,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: iconColor),
+          const SizedBox(height: 10),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: c.muted)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              value,
+              textDirection: TextDirection.ltr,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: valueColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
-        ),
-        Expanded(
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(Icons.history, color: Color(0xFFD4AF37)),
-                  const SizedBox(height: 8),
-                  Text('${state.closedTradesCount}',
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-                  Text(t.tr('thisMonth'), style: const TextStyle(color: Colors.grey)),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 
 class SplashScreen extends StatefulWidget {
   final VoidCallback onComplete;
@@ -51,21 +52,10 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFF0a0e1a),
-              Color(0xFF0f1628),
-              Color(0xFF0a0e1a),
-            ],
-          ),
-        ),
+      backgroundColor: c.ground,
+      body: SizedBox.expand(
         child: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
@@ -73,66 +63,36 @@ class _SplashScreenState extends State<SplashScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 const Spacer(flex: 3),
-
-                // Logo
                 FadeTransition(
                   opacity: _logoFade,
                   child: ScaleTransition(
                     scale: _logoScale,
-                    child: Image.asset(
-                      'assets/logo.png',
-                      width: 200,
-                      height: 200,
-                      fit: BoxFit.contain,
-                    ),
+                    child: Image.asset('assets/logo.png', width: 180, height: 180, fit: BoxFit.contain),
                   ),
                 ),
-
                 const SizedBox(height: 24),
-
-                // Gold line separator
                 FadeTransition(
                   opacity: _taglineFade,
                   child: Container(
-                    width: 60,
-                    height: 2,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Colors.transparent, Color(0xFFD4AF37), Colors.transparent],
-                      ),
-                      borderRadius: BorderRadius.circular(1),
-                    ),
+                    width: 40,
+                    height: 3,
+                    decoration: BoxDecoration(color: c.gold, borderRadius: BorderRadius.circular(2)),
                   ),
                 ),
-
                 const SizedBox(height: 16),
-
-                // Tagline
                 FadeTransition(
                   opacity: _taglineFade,
-                  child: const Text(
+                  child: Text(
                     'CURRENCY & METAL MARKET',
-                    style: TextStyle(
-                      fontSize: 12,
-                      letterSpacing: 3,
-                      color: Color(0xFF8a8a9a),
-                      fontWeight: FontWeight.w300,
-                    ),
+                    style: TextStyle(fontSize: 12, letterSpacing: 3, color: c.muted, fontWeight: FontWeight.w500),
                   ),
                 ),
-
                 const Spacer(flex: 3),
-
-                // Copyright
                 FadeTransition(
                   opacity: _taglineFade,
-                  child: const Text(
+                  child: Text(
                     'Powered by www.eaaktech.com',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF4a4a5a),
-                      letterSpacing: 1,
-                    ),
+                    style: TextStyle(fontSize: 11, letterSpacing: 0.5, color: c.muted.withValues(alpha: 0.7)),
                   ),
                 ),
                 const SizedBox(height: 32),

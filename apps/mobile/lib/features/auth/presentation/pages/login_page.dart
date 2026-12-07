@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../bloc/auth_bloc.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
+import '../bloc/auth_bloc.dart';
+import '../signup_support.dart';
+import 'signup_phone_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -14,7 +18,6 @@ class _LoginPageState extends State<LoginPage> {
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
-  bool _obscurePassword = true;
 
   @override
   void dispose() {
@@ -23,210 +26,131 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    context.read<AuthBloc>().add(AuthLoginRequested(
+          phone: _phoneController.text.trim(),
+          password: _passwordController.text,
+        ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.colors;
+
     return Scaffold(
-      // Inner Scaffold lives inside _GuestShell's Scaffold + IndexedStack.
-      // Let the outer Scaffold manage keyboard insets to avoid double-inset
-      // calculations that can break focus/keyboard in Android emulators.
+      // This Scaffold sits inside _GuestShell's Scaffold + IndexedStack.
       resizeToAvoidBottomInset: true,
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: isDark
-                ? [const Color(0xFF0a0e1a), const Color(0xFF0f1628), const Color(0xFF0a0e1a)]
-                : [const Color(0xFFF8F9FA), const Color(0xFFFFFFFF), const Color(0xFFF8F9FA)],
-          ),
-        ),
-        child: SafeArea(
-          child: BlocListener<AuthBloc, AuthState>(
-            listener: (context, state) {
-              if (state is AuthError) {
-                final t = AppLocalizations.of(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Row(
-                      children: [
-                        const Icon(Icons.info_outline, color: Color(0xFFD4AF37), size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            state.message.contains('Invalid credentials') || state.message.contains('Unauthorized')
-                                ? t.tr('wrongCredentials')
-                                : state.message,
-                            style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
-                    backgroundColor: isDark ? const Color(0xFF1a1f2e) : Colors.white,
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(color: isDark ? const Color(0xFF2a3040) : const Color(0xFFE0E0E0)),
-                    ),
-                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                    duration: const Duration(seconds: 3),
-                  ),
-                );
+      body: SafeArea(
+        child: BlocListener<AuthBloc, AuthState>(
+          listener: (context, state) {
+            if (state is AuthError) {
+              final m = state.message;
+              final String text;
+              if (m.contains('Invalid credentials') || m.contains('Unauthorized')) {
+                text = t.tr('wrongCredentials');
+              } else if (m.contains('ThrottlerException') || m.contains('Too Many Requests')) {
+                text = t.tr('err_rate_limited');
+              } else if (m == 'Connection error') {
+                text = t.tr('err_connection');
+              } else {
+                text = m;
               }
-            },
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // Logo
-                      Image.asset(
-                        'assets/logo.png',
-                        width: 160,
-                        height: 160,
-                        fit: BoxFit.contain,
-                      ),
-                      const SizedBox(height: 8),
-                      // Gold separator
-                      Container(
-                        width: 50,
-                        height: 2,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Colors.transparent, Color(0xFFD4AF37), Colors.transparent],
-                          ),
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        t.tr('login'),
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w300,
-                          color: isDark ? const Color(0xFF8a8a9a) : const Color(0xFF6B7280),
-                          letterSpacing: 2,
-                        ),
-                      ),
-                      const SizedBox(height: 36),
-                      // Phone field
-                      TextFormField(
-                        controller: _phoneController,
-                        autofocus: true,
-                        keyboardType: TextInputType.phone,
-                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                        decoration: InputDecoration(
-                          labelText: t.tr('phoneNumber'),
-                          labelStyle: TextStyle(color: isDark ? const Color(0xFF6b7280) : const Color(0xFF9CA3AF)),
-                          prefixIcon: const Icon(Icons.phone, color: Color(0xFFD4AF37), size: 20),
-                          filled: true,
-                          fillColor: isDark ? const Color(0xFF1a1f2e) : const Color(0xFFF0F0F0),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: isDark ? const Color(0xFF2a3040) : const Color(0xFFE0E0E0)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: isDark ? const Color(0xFF2a3040) : const Color(0xFFE0E0E0)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Color(0xFFD4AF37)),
-                          ),
-                        ),
-                        validator: (v) => v == null || v.isEmpty ? t.tr('required') : null,
-                      ),
-                      const SizedBox(height: 16),
-                      // Password field
-                      TextFormField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                        decoration: InputDecoration(
-                          labelText: t.tr('password'),
-                          labelStyle: TextStyle(color: isDark ? const Color(0xFF6b7280) : const Color(0xFF9CA3AF)),
-                          prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFFD4AF37), size: 20),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                              color: isDark ? const Color(0xFF6b7280) : const Color(0xFF9CA3AF),
-                              size: 20,
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+            }
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Form(
+                      key: _formKey,
+                      child: AutofillGroup(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SizedBox(height: 32),
+                            const Center(child: AppLogo(size: 96)),
+                            const SizedBox(height: 28),
+                            Text(
+                              t.tr('welcomeBack'),
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.headlineMedium?.copyWith(color: c.text),
                             ),
-                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                          ),
-                          filled: true,
-                          fillColor: isDark ? const Color(0xFF1a1f2e) : const Color(0xFFF0F0F0),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: isDark ? const Color(0xFF2a3040) : const Color(0xFFE0E0E0)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: isDark ? const Color(0xFF2a3040) : const Color(0xFFE0E0E0)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Color(0xFFD4AF37)),
-                          ),
-                        ),
-                        validator: (v) =>
-                            v == null || v.length < 6 ? t.tr('minChars') : null,
-                      ),
-                      const SizedBox(height: 28),
-                      // Login button
-                      BlocBuilder<AuthBloc, AuthState>(
-                        builder: (context, state) {
-                          return SizedBox(
-                            width: double.infinity,
-                            height: 50,
-                            child: ElevatedButton(
-                              onPressed: state is AuthLoading
-                                  ? null
-                                  : () {
-                                      if (_formKey.currentState!.validate()) {
-                                        context.read<AuthBloc>().add(AuthLoginRequested(
-                                              phone: _phoneController.text.trim(),
-                                              password: _passwordController.text,
-                                            ));
-                                      }
-                                    },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFD4AF37),
-                                foregroundColor: Colors.black,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                elevation: 0,
+                            const SizedBox(height: 6),
+                            Text(
+                              t.tr('signInSubtitle'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 15, color: c.muted),
+                            ),
+                            const SizedBox(height: 32),
+                            FieldLabel(
+                              label: t.tr('phoneNumber'),
+                              child: TextFormField(
+                                controller: _phoneController,
+                                keyboardType: TextInputType.phone,
+                                textInputAction: TextInputAction.next,
+                                textDirection: TextDirection.ltr,
+                                autofillHints: const [AutofillHints.telephoneNumber, AutofillHints.username],
+                                decoration: const InputDecoration(
+                                  hintText: '0750 123 4567',
+                                  prefixIcon: Icon(Icons.phone_outlined, size: 20),
+                                ),
+                                validator: (v) => (v ?? '').trim().isEmpty ? t.tr('required') : null,
                               ),
-                              child: state is AuthLoading
-                                  ? const SizedBox(
-                                      height: 20,
-                                      width: 20,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0a0e1a)),
-                                    )
-                                  : Text(
-                                      t.tr('login'),
-                                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 1),
-                                    ),
                             ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 40),
-                      // Copyright
-                      const Text(
-                        'Powered by www.eaaktech.com',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF4a4a5a),
-                          letterSpacing: 1,
+                            const SizedBox(height: 16),
+                            FieldLabel(
+                              label: t.tr('password'),
+                              child: PasswordField(
+                                controller: _passwordController,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.password],
+                                onFieldSubmitted: (_) => _submit(),
+                                validator: (v) => (v ?? '').isEmpty ? t.tr('required') : null,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            BlocBuilder<AuthBloc, AuthState>(
+                              builder: (context, state) => PrimaryButton(
+                                label: t.tr('signIn'),
+                                busy: state is AuthLoading,
+                                onPressed: _submit,
+                              ),
+                            ),
+                            const SizedBox(height: 28),
+                            Row(
+                              children: [
+                                Expanded(child: Divider(color: c.border)),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  child: Text(t.tr('newToApp'), style: TextStyle(fontSize: 13, color: c.muted)),
+                                ),
+                                Expanded(child: Divider(color: c.border)),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            OutlinedButton(
+                              onPressed: () => openSignup(context, const SignupPhonePage()),
+                              child: Text(t.tr('createAccount')),
+                            ),
+                            const SizedBox(height: 36),
+                            Text(
+                              'Powered by www.eaaktech.com',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 11, letterSpacing: 0.5, color: c.muted.withValues(alpha: 0.7)),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),

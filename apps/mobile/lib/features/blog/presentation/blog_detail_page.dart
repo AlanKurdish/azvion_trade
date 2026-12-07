@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/api_constants.dart';
+import '../../../core/theme/app_theme.dart';
 
 class BlogDetailPage extends StatelessWidget {
   final Map<String, dynamic> post;
@@ -19,9 +20,10 @@ class BlogDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.colors;
     final raw = post['imageUrl']?.toString() ?? '';
     final imageUrl = _resolveImageUrl(raw);
+    final hasImage = imageUrl.isNotEmpty;
     final title = post['title']?.toString() ?? '';
     final content = post['content']?.toString() ?? '';
     final published = DateTime.tryParse(post['publishedAt']?.toString() ?? '');
@@ -31,14 +33,18 @@ class BlogDetailPage extends StatelessWidget {
         slivers: [
           // Collapsing hero image with title
           SliverAppBar(
-            expandedHeight: imageUrl.isNotEmpty ? 280 : 100,
+            expandedHeight: hasImage ? 280 : 100,
             pinned: true,
             stretch: true,
-            backgroundColor: isDark ? const Color(0xFF0a0e1a) : Colors.white,
-            iconTheme: const IconThemeData(color: Colors.white),
+            backgroundColor: c.ground,
+            surfaceTintColor: Colors.transparent,
+            // Over a photo the back button sits on a dark scrim so it stays
+            // readable on any image and on the collapsed bar in both themes.
+            leading: hasImage ? const _ScrimBackButton() : null,
+            iconTheme: IconThemeData(color: c.text),
             flexibleSpace: FlexibleSpaceBar(
               stretchModes: const [StretchMode.zoomBackground, StretchMode.fadeTitle],
-              background: imageUrl.isNotEmpty
+              background: hasImage
                   ? Stack(
                       fit: StackFit.expand,
                       children: [
@@ -46,11 +52,12 @@ class BlogDetailPage extends StatelessWidget {
                           imageUrl,
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Container(
-                            color: const Color(0xFF1e293b),
-                            child: const Center(child: Icon(Icons.image, color: Colors.grey, size: 60)),
+                            color: c.raised,
+                            alignment: Alignment.center,
+                            child: Icon(Icons.image_outlined, color: c.muted, size: 60),
                           ),
                         ),
-                        // Dark gradient overlay so the back button + title stay legible
+                        // Photo scrim: darkens the top and bottom edges of the image.
                         const DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -68,9 +75,7 @@ class BlogDetailPage extends StatelessWidget {
                         ),
                       ],
                     )
-                  : Container(
-                      color: const Color(0xFFD4AF37).withValues(alpha: 0.1),
-                    ),
+                  : Container(color: c.goldSoft),
             ),
           ),
 
@@ -84,11 +89,11 @@ class BlogDetailPage extends StatelessWidget {
                   if (published != null)
                     Row(
                       children: [
-                        const Icon(Icons.calendar_today, size: 13, color: Color(0xFFD4AF37)),
+                        Icon(Icons.calendar_today, size: 13, color: c.goldText),
                         const SizedBox(width: 6),
                         Text(
                           _formatDate(published),
-                          style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 12, fontWeight: FontWeight.w600),
+                          style: TextStyle(color: c.goldText, fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
@@ -97,9 +102,9 @@ class BlogDetailPage extends StatelessWidget {
                     title,
                     style: TextStyle(
                       fontSize: 26,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w700,
                       height: 1.25,
-                      color: isDark ? Colors.white : Colors.black87,
+                      color: c.text,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -109,7 +114,7 @@ class BlogDetailPage extends StatelessWidget {
                     height: 3,
                     margin: const EdgeInsets.only(top: 14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFD4AF37),
+                      color: c.gold,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -125,9 +130,9 @@ class BlogDetailPage extends StatelessWidget {
               child: HtmlWidget(
                 content,
                 textStyle: TextStyle(
-                  fontSize: 15,
+                  fontSize: 16,
                   height: 1.65,
-                  color: isDark ? const Color(0xFFE5E7EB) : Colors.black87,
+                  color: c.text.withValues(alpha: 0.9),
                 ),
                 baseUrl: Uri.parse(ApiConstants.host),
                 onTapUrl: (url) async {
@@ -139,6 +144,30 @@ class BlogDetailPage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Back button on a round dark scrim, for use over photos.
+class _ScrimBackButton extends StatelessWidget {
+  const _ScrimBackButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Material(
+        color: Colors.black45,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          icon: const BackButtonIcon(),
+          color: Colors.white,
+          onPressed: () => Navigator.maybePop(context),
+        ),
       ),
     );
   }
