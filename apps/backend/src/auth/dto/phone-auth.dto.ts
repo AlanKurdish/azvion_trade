@@ -11,6 +11,7 @@ import {
   Min,
   MinLength,
   registerDecorator,
+  ValidateIf,
   ValidationArguments,
   ValidationOptions,
 } from 'class-validator';
@@ -55,9 +56,17 @@ export class VerifyOtpDto {
 
   @Transform(trim)
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+  // 6 digits, or 4 to 6 for the test code (OTP_TEST_CODE).
+  @Matches(/^\d{4,6}$/, { message: 'code must be 4 to 6 digits' })
   code: string;
 }
+
+/**
+ * First and last name are checked whenever either is sent, or when no full
+ * name is sent; a mixed payload is checked in full, never skipped.
+ */
+const usesSplitName = (o: PhoneRegisterDto) =>
+  o.name === undefined || o.firstName !== undefined || o.lastName !== undefined;
 
 export class PhoneRegisterDto {
   @IsString()
@@ -65,11 +74,28 @@ export class PhoneRegisterDto {
   @MaxLength(30)
   phone: string;
 
+  /** First and last name, the two columns of the users table. */
+  @ValidateIf(usesSplitName)
   @Transform(trim)
   @IsString()
   @MinLength(2)
   @MaxLength(100)
-  name: string;
+  firstName?: string;
+
+  @ValidateIf(usesSplitName)
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  lastName?: string;
+
+  /** App 1.0.2 sends one full name instead; it is split at the first space. */
+  @ValidateIf((o: PhoneRegisterDto) => o.name !== undefined || !usesSplitName(o))
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  name?: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @IsIn(['male', 'female'])

@@ -172,7 +172,7 @@ export default function WalletPage() {
               <th className="text-start px-6 py-3 text-sm text-gray-400">{t('wallet.user')}</th>
               <th className="text-start px-6 py-3 text-sm text-gray-400">{t('wallet.requestedAmount')}</th>
               <th className="text-start px-6 py-3 text-sm text-gray-400">{t('wallet.settledAmount')}</th>
-              <th className="text-start px-6 py-3 text-sm text-gray-400">{isDeposit ? t('wallet.receipt') : t('wallet.payTo')}</th>
+              <th className="text-start px-6 py-3 text-sm text-gray-400">{isDeposit ? t('wallet.paymentNumber') : t('wallet.payTo')}</th>
               <th className="text-start px-6 py-3 text-sm text-gray-400">{t('wallet.statusLabel')}</th>
               <th className="text-start px-6 py-3 text-sm text-gray-400">{t('wallet.date')}</th>
             </tr>
@@ -194,9 +194,12 @@ export default function WalletPage() {
                 </td>
                 <td className="px-6 py-3 text-sm text-gray-300">
                   {isDeposit ? (
-                    r.hasReceipt
-                      ? <ImageIcon size={16} className="text-green-400" aria-label={t('wallet.hasReceipt')} />
-                      : <span className="text-gray-500">—</span>
+                    <span className="flex items-center gap-2">
+                      {r.hasReceipt && (
+                        <ImageIcon size={16} className="text-green-400 shrink-0" aria-label={t('wallet.hasReceipt')} />
+                      )}
+                      <span className="font-mono" dir="ltr">{r.paymentNumber || '—'}</span>
+                    </span>
                   ) : (
                     <span className="font-mono" dir="ltr">{r.payoutAccount || '—'}</span>
                   )}

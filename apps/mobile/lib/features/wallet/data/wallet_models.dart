@@ -20,6 +20,7 @@ class WalletRequest {
     required this.hasReceipt,
     required this.createdAt,
     this.reviewedAt,
+    this.paymentNumber,
     this.payoutAccount,
     this.payoutName,
     this.userNote,
@@ -38,6 +39,9 @@ class WalletRequest {
   final bool hasReceipt;
   final DateTime createdAt;
   final DateTime? reviewedAt;
+
+  /// Deposit: the payment number from the FIB transfer.
+  final String? paymentNumber;
   final String? payoutAccount;
   final String? payoutName;
   final String? userNote;
@@ -61,6 +65,7 @@ class WalletRequest {
         hasReceipt: j['hasReceipt'] == true,
         createdAt: _date(j['createdAt']) ?? DateTime.now(),
         reviewedAt: _date(j['reviewedAt']),
+        paymentNumber: _text(j['paymentNumber']),
         payoutAccount: _text(j['payoutAccount']),
         payoutName: _text(j['payoutName']),
         userNote: _text(j['userNote']),

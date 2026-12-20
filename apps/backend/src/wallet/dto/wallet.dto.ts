@@ -22,6 +22,19 @@ const emptyToUndefined = ({ value }: { value: unknown }) => {
   return v === '' ? undefined : v;
 };
 
+/**
+ * One spelling per payment number, so it can be searched and compared:
+ * no spaces, and Arabic or Persian digits as 0-9.
+ */
+const paymentNumber = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const v = value
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/[\s\u200e\u200f]/g, '');
+  return v === '' ? undefined : v;
+};
+
 /** Multipart form fields: `amount` arrives as a string. */
 export class CreateDepositDto {
   @Type(() => Number)
@@ -29,6 +42,16 @@ export class CreateDepositDto {
   @Min(MIN_AMOUNT)
   @Max(MAX_AMOUNT)
   amount: number;
+
+  /**
+   * The payment number FIB shows on the transfer. The app always asks for it;
+   * optional here because version 1.0.2 does not send one.
+   */
+  @Transform(paymentNumber)
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  paymentNumber?: string;
 
   @Transform(emptyToUndefined)
   @IsOptional()

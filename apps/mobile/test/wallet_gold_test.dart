@@ -50,8 +50,14 @@ class FakeWallet implements WalletDatasource {
   Future<WalletOverview> overview() async => overviewValue!;
 
   @override
-  Future<WalletRequest> deposit({required double amount, required Uint8List receipt, required String filename, String? note}) {
-    calls['deposit'] = {'amount': amount, 'bytes': receipt.length, 'filename': filename, 'note': note};
+  Future<WalletRequest> deposit({
+    required double amount,
+    required String paymentNumber,
+    required Uint8List receipt,
+    required String filename,
+    String? note,
+  }) {
+    calls['deposit'] = {'amount': amount, 'number': paymentNumber, 'bytes': receipt.length, 'filename': filename, 'note': note};
     return onDeposit?.call() ?? Future.value(_request('d1', 'DEPOSIT', 'PENDING', amount, amount));
   }
 
@@ -211,7 +217,13 @@ void main() {
     final adapter = RecordingAdapter();
     api.dio.httpClientAdapter = adapter;
 
-    final req = await WalletDatasource(api).deposit(amount: 12.5, receipt: _png, filename: 'receipt.png', note: ' hi ');
+    final req = await WalletDatasource(api).deposit(
+      amount: 12.5,
+      paymentNumber: ' FIB123 ',
+      receipt: _png,
+      filename: 'receipt.png',
+      note: ' hi ',
+    );
 
     expect(req.id, 'd9');
     expect(req.isPending, isTrue);
@@ -222,6 +234,7 @@ void main() {
     expect(sent.contentType, startsWith('multipart/form-data; boundary='));
     final body = latin1.decode(adapter.body);
     expect(body, contains('name="amount"\r\n\r\n12.50\r\n'));
+    expect(body, contains('name="paymentNumber"\r\n\r\nFIB123\r\n'));
     expect(body, contains('name="note"\r\n\r\nhi\r\n'));
     expect(body, contains('name="receipt"; filename="receipt.png"'));
     expect(body, contains(latin1.decode(_png)));
@@ -232,6 +245,13 @@ void main() {
       expect(parseAmount('150'), 150);
       expect(parseAmount('1,250.50'), 1250.5);
       expect(parseAmount('150,5'), 150.5);
+      expect(parseAmount('1250,50'), 1250.5);
+      expect(parseAmount('1,250'), 1250);
+      expect(parseAmount('1,250,500.25'), 1250500.25);
+      // Commas in the wrong place: ask again, don't glue the digits together.
+      for (final odd in ['1,250,50', '12,50,00', '1.250,50', '1,2505', '0,250', ',50', '1,,250']) {
+        expect(parseAmount(odd), isNull, reason: odd);
+      }
       expect(parseAmount('٢٥٠'), 250);
       expect(parseAmount('١٢٫٥'), 12.5);
       expect(parseAmount(''), isNull);
@@ -242,7 +262,7 @@ void main() {
     });
   });
 
-  testWidgets('deposit shows the FIB account and needs an amount and a receipt', (tester) async {
+  testWidgets('deposit first shows only the FIB number, then asks for the payment number and screenshot', (tester) async {
     var picks = 0;
     await pumpPage(
       tester,
@@ -257,45 +277,69 @@ void main() {
     expect(find.text('0750 111 2233'), findsOneWidget);
     expect(find.text('AZNE Company'), findsOneWidget);
     expect(find.text('Write your phone number in the transfer note.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byKey(const Key('pickReceipt')), findsNothing);
+    expect(find.byKey(const Key('depositSubmit')), findsNothing);
 
+    await tapAndSettle(tester, find.byKey(const Key('depositPaid')));
+    expect(find.text('0750 111 2233'), findsNothing);
     await tapAndSettle(tester, find.byKey(const Key('depositSubmit')));
+    expect(find.text('Enter the payment number'), findsOneWidget);
     expect(find.text('Enter the amount'), findsOneWidget);
-    expect(find.text('Add a picture of the transfer receipt'), findsOneWidget);
+    expect(find.text('Add a screenshot of the payment'), findsOneWidget);
     expect(wallet.calls, isEmpty);
 
     await tester.enterText(find.byKey(const Key('depositAmount')), '0.5');
     await tapAndSettle(tester, find.byKey(const Key('depositSubmit')));
     expect(find.text(r'The smallest amount is $1.00'), findsOneWidget);
 
+    // Back shows the number again and keeps what was typed.
+    await tester.enterText(find.byKey(const Key('depositPaymentNumber')), 'FIB123');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('0750 111 2233'), findsOneWidget);
+    expect(popped, isNull);
+    await tapAndSettle(tester, find.byKey(const Key('depositPaid')));
+    expect(find.text('FIB123'), findsOneWidget);
+
     await tester.enterText(find.byKey(const Key('depositAmount')), '150.50');
     await tapAndSettle(tester, find.byKey(const Key('pickReceipt')));
     await tapAndSettle(tester, find.text('Choose from gallery'));
     expect(picks, 1);
-    expect(find.text('Add a picture of the transfer receipt'), findsNothing);
+    expect(find.text('Add a screenshot of the payment'), findsNothing);
 
     await tapAndSettle(tester, find.byKey(const Key('depositSubmit')));
-    expect(wallet.calls['deposit'], {'amount': 150.5, 'bytes': _png.length, 'filename': 'shot.png', 'note': ''});
+    expect(wallet.calls['deposit'], {
+      'amount': 150.5,
+      'number': 'FIB123',
+      'bytes': _png.length,
+      'filename': 'shot.png',
+      'note': '',
+    });
     expect(popped, isTrue);
   });
 
   testWidgets('deposit shows the server reason in the user language', (tester) async {
-    wallet.onDeposit = () => Future.error(apiError(409, {'code': 'too_many_pending', 'limit': 3}));
+    wallet.onDeposit = () => Future.error(apiError(409, {'code': 'payment_number_used'}));
     await pumpPage(
       tester,
       DepositPage(fib: _fib, picker: (_) async => (bytes: _png, name: 'r.png')),
       locale: const Locale('ar'),
     );
+    await tapAndSettle(tester, find.byKey(const Key('depositPaid')));
+    await tester.enterText(find.byKey(const Key('depositPaymentNumber')), '12345');
     await tester.enterText(find.byKey(const Key('depositAmount')), '100');
     await tapAndSettle(tester, find.byKey(const Key('pickReceipt')));
     await tapAndSettle(tester, find.text('اختيار من المعرض'));
     await tapAndSettle(tester, find.byKey(const Key('depositSubmit')));
-    expect(find.text('لديك 3 طلبات قيد المراجعة بالفعل. انتظر مراجعتها أولًا.'), findsOneWidget);
+    expect(find.text('أُرسل طلب إيداع بهذا الرقم من قبل.'), findsOneWidget);
     expect(popped, isNull);
   });
 
   testWidgets('deposit is closed while the admin has not opened it', (tester) async {
     await pumpPage(tester, DepositPage(fib: FibInfo.fromJson({'account': '', 'depositsOpen': true})));
     expect(find.text('Deposits are paused'), findsOneWidget);
+    expect(find.byKey(const Key('depositPaid')), findsNothing);
     expect(find.byKey(const Key('depositSubmit')), findsNothing);
   });
 
@@ -330,7 +374,7 @@ void main() {
         },
         {
           'id': 'd9', 'type': 'DEPOSIT', 'status': 'APPROVED', 'requestedAmount': 150, 'amount': 140,
-          'adminNote': 'Receipt showed 140', 'createdAt': '2026-12-06T10:00:00.000Z',
+          'paymentNumber': 'FIB77', 'adminNote': 'Receipt showed 140', 'createdAt': '2026-12-06T10:00:00.000Z',
         },
       ],
     });
@@ -345,6 +389,7 @@ void main() {
     expect(find.text(r'$150.00'), findsOneWidget); // what the user wrote
     expect(find.text('Amount confirmed'), findsOneWidget);
     expect(find.text('Receipt showed 140'), findsOneWidget);
+    expect(find.text('FIB77'), findsOneWidget);
     expect(find.text('Cancel request'), findsNothing); // already reviewed
     await tester.tapAt(const Offset(10, 10)); // close the sheet
     await tester.pumpAndSettle();

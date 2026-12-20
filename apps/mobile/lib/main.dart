@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
@@ -11,6 +12,7 @@ import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/auth/presentation/pages/login_page.dart';
 import 'features/trade/presentation/pages/symbols_page.dart';
 import 'features/profile/presentation/pages/demo_profile_page.dart';
+import 'features/app_gate/app_gate_pages.dart';
 import 'features/onboarding/language_selection_page.dart';
 import 'features/onboarding/splash_screen.dart';
 import 'core/network/websocket_client.dart';
@@ -29,8 +31,7 @@ final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.system);
 class _DevHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    return super.createHttpClient(context)
-      ..badCertificateCallback = (cert, host, port) => true;
+    return super.createHttpClient(context)..badCertificateCallback = (cert, host, port) => true;
   }
 }
 
@@ -52,15 +53,59 @@ class AzinApp extends StatefulWidget {
   State<AzinApp> createState() => _AzinAppState();
 }
 
-class _AzinAppState extends State<AzinApp> {
+class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
   bool _splashDone = false;
+
+  /// Checks the admin's app settings every few minutes while the app is open,
+  /// so maintenance or a new released version reaches it without a restart.
+  Timer? _configPoll;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     languageProvider.addListener(() => setState(() {}));
     themeNotifier.addListener(() => setState(() {}));
     appConfig.addListener(() => setState(() {}));
+    _configPoll = Timer.periodic(const Duration(minutes: 3), (_) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) appConfig.refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _configPoll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back in the foreground: pick up maintenance, force update or a new
+  /// released version the admin set meanwhile.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) appConfig.refresh();
+  }
+
+  /// The app shell for the screens outside the logged-in flow. Keyed by mode,
+  /// so switching mode (prices only to maintenance, say) drops any page that
+  /// was open on top instead of leaving it over the new screen.
+  Widget _plainApp(Locale locale, bool isRtl, Widget home) {
+    return MaterialApp(
+      key: ValueKey(appConfig.mode),
+      title: 'Azin',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.lightThemeFor(locale.languageCode),
+      darkTheme: AppTheme.darkThemeFor(locale.languageCode),
+      themeMode: themeNotifier.value,
+      locale: locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.allDelegates,
+      builder: (context, child) {
+        return Directionality(textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr, child: child!);
+      },
+      home: home,
+    );
   }
 
   @override
@@ -70,14 +115,13 @@ class _AzinAppState extends State<AzinApp> {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.darkTheme,
-        home: const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        ),
+        home: const Scaffold(body: Center(child: CircularProgressIndicator())),
       );
     }
 
-    // Show splash screen on every app launch
-    if (!_splashDone) {
+    // Show the splash on every launch, and keep it up until the app settings
+    // are in, so a build the admin has not released never flashes trading.
+    if (!_splashDone || !appConfig.isLoaded) {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.darkTheme,
@@ -97,25 +141,18 @@ class _AzinAppState extends State<AzinApp> {
     final locale = languageProvider.locale;
     final isRtl = AppLocalizations.rtlLanguages.contains(locale.languageCode);
 
-    // ---- Demo mode: bypass auth, show only prices + minimal profile ----
-    if (appConfig.isLoaded && appConfig.demoMode) {
-      return MaterialApp(
-        title: 'Azin',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightThemeFor(locale.languageCode),
-        darkTheme: AppTheme.darkThemeFor(locale.languageCode),
-        themeMode: themeNotifier.value,
-        locale: locale,
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: AppLocalizations.allDelegates,
-        builder: (context, child) {
-          return Directionality(
-            textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-            child: child!,
-          );
-        },
-        home: const _DemoShell(),
-      );
+    // The admin panel's settings and this build's version decide the mode:
+    // maintenance, update required, prices only (demo), or full trading.
+    switch (appConfig.mode) {
+      case AppMode.maintenance:
+        return _plainApp(locale, isRtl, MaintenancePage(config: appConfig));
+      case AppMode.updateRequired:
+        return _plainApp(locale, isRtl, UpdateRequiredPage(config: appConfig));
+      case AppMode.demo:
+        // No login, only prices and a minimal profile.
+        return _plainApp(locale, isRtl, const _DemoShell());
+      case AppMode.full:
+        break;
     }
     return BlocProvider(
       create: (_) => sl<AuthBloc>()..add(AuthCheckStatus()),
@@ -129,10 +166,7 @@ class _AzinAppState extends State<AzinApp> {
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: AppLocalizations.allDelegates,
         builder: (context, child) {
-          return Directionality(
-            textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-            child: child!,
-          );
+          return Directionality(textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr, child: child!);
         },
         home: BlocConsumer<AuthBloc, AuthState>(
           listener: (context, state) {},
@@ -143,9 +177,7 @@ class _AzinAppState extends State<AzinApp> {
           },
           builder: (context, state) {
             if (state is AuthInitial) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
+              return const Scaffold(body: Center(child: CircularProgressIndicator()));
             }
             if (state is AuthAuthenticated) {
               return MainShell(key: mainShellKey);
@@ -196,10 +228,7 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final pages = [
-      const SymbolsPage(),
-      const LoginPage(),
-    ];
+    final pages = [const SymbolsPage(), const LoginPage()];
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
@@ -223,9 +252,10 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
   }
 }
 
-/// Demo shell — shown when backend's demo mode is on.
+/// Demo shell: prices only, for any version other than the released one.
 /// Only the price list and a minimal profile (theme, language, privacy).
-/// No login, no trading, no user-specific buttons.
+/// No login, no trading, no user-specific buttons. An older version also gets
+/// a notice that an update is out.
 class _DemoShell extends StatefulWidget {
   const _DemoShell();
 
@@ -263,13 +293,25 @@ class _DemoShellState extends State<_DemoShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final pages = const [
-      SymbolsPage(),
-      DemoProfilePage(),
-    ];
+    final pages = const [SymbolsPage(), DemoProfilePage()];
 
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
+      body: ListenableBuilder(
+        listenable: appConfig,
+        builder: (context, child) {
+          if (!appConfig.updateAvailable) return child!;
+          return Column(
+            children: [
+              UpdateAvailableBanner(config: appConfig),
+              // The banner already sits below the status bar.
+              Expanded(
+                child: MediaQuery.removePadding(context: context, removeTop: true, child: child!),
+              ),
+            ],
+          );
+        },
+        child: IndexedStack(index: _index, children: pages),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),

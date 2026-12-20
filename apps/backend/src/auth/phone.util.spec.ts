@@ -15,7 +15,7 @@ describe('normalizeIraqiPhone', () => {
     expect(normalizeIraqiPhone(input)).toBe(expected);
   });
 
-  it.each(['', 'admin@admin.com', '+1234567890', '0750123456', '075012345678', '06501234567', '+44 7501 234567'])(
+  it.each(['', 'admin@admin.com', '+1234567890', '0750123456', '075012345678', '06501234567', '+44 7501 234567', '+964 1 712 3456', '+964 66 123 4567', '+966 50 123 4567', '+971 50 123 4567'])(
     'rejects %s',
     (input) => {
       expect(normalizeIraqiPhone(input)).toBeNull();

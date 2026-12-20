@@ -14,9 +14,10 @@ export type OtpLanguage = 'en' | 'ar' | 'ckb';
  * OTP_CHANNEL picks the channel: 'sms' (default), 'whatsapp', or
  * 'whatsapp_then_sms' (WhatsApp first, the gateway falls back to SMS).
  *
- * With no STANDINGTECH_API_KEY nothing is sent: the call is logged (phone
- * masked, never the code) and reported as delivered, so local work and tests
- * never send a real SMS.
+ * With no STANDINGTECH_API_KEY nothing is sent and the call is logged (phone
+ * masked, never the code). On a local machine (APP_ENV=local) it counts as
+ * delivered, so local work never sends a real SMS. Anywhere else it is a
+ * failure: the user must not wait for a code that never comes.
  */
 @Injectable()
 export class SmsService {
@@ -33,8 +34,11 @@ export class SmsService {
     const message = this.otpMessage(code, language);
 
     if (!this.isLive) {
-      this.logger.warn(`STANDINGTECH_API_KEY is not set; OTP not sent to ${maskPhone(phone)} (stub)`);
-      return true;
+      const local = this.config.get<string>('APP_ENV') === 'local';
+      const text = `STANDINGTECH_API_KEY is not set; OTP not sent to ${maskPhone(phone)}`;
+      if (local) this.logger.warn(`${text} (stub)`);
+      else this.logger.error(`${text}. Phone signup does not work until it is set.`);
+      return local;
     }
 
     const [primary, fallback] =

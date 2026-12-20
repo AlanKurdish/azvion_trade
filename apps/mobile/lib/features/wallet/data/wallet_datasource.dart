@@ -17,12 +17,14 @@ class WalletDatasource {
   /// Sends the receipt as bytes, so it works on the web too (no file paths there).
   Future<WalletRequest> deposit({
     required double amount,
+    required String paymentNumber,
     required Uint8List receipt,
     required String filename,
     String? note,
   }) async {
     final form = FormData.fromMap({
       'amount': amount.toStringAsFixed(2),
+      'paymentNumber': paymentNumber.trim(),
       if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
       'receipt': MultipartFile.fromBytes(receipt, filename: filename),
     });

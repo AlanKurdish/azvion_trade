@@ -1,4 +1,5 @@
 import '../../../../core/network/api_client.dart';
+import '../../../../core/network/auth_storage.dart';
 import '../../../../core/constants/api_constants.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -48,7 +49,8 @@ class AuthRemoteDatasource {
   /// Step 3: create the account; signs the user in.
   Future<Map<String, dynamic>> register({
     required String phone,
-    required String name,
+    required String firstName,
+    required String lastName,
     required String gender,
     required int age,
     required String password,
@@ -57,7 +59,8 @@ class AuthRemoteDatasource {
   }) async {
     final response = await _apiClient.dio.post(ApiConstants.phoneRegister, data: {
       'phone': phone,
-      'name': name,
+      'firstName': firstName,
+      'lastName': lastName,
       'gender': gender,
       'age': age,
       'password': password,
@@ -78,7 +81,7 @@ class AuthRemoteDatasource {
     try {
       await _apiClient.dio.post(ApiConstants.logout);
     } catch (_) {}
-    await _storage.deleteAll();
+    await clearAuthStorage(_storage);
   }
 
   Future<bool> isLoggedIn() async {

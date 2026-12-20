@@ -55,7 +55,7 @@ export class WalletController {
     return this.wallet.listMine(userId, q.page, q.limit);
   }
 
-  /** multipart/form-data: amount, note?, receipt (image file). */
+  /** multipart/form-data: amount, paymentNumber, note?, receipt (image file). */
   @Post('deposits')
   @UseGuards(ClientThrottlerGuard)
   @Throttle({ short: { limit: 5, ttl: 60_000 }, long: { limit: 20, ttl: 600_000 } })

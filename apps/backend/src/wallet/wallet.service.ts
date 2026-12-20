@@ -29,6 +29,7 @@ export type WalletErrorCode =
   | 'not_found'
   | 'receipt_required'
   | 'receipt_invalid'
+  | 'payment_number_used'
   | 'too_many_pending'
   | 'insufficient_balance'
   | 'not_pending'
@@ -51,6 +52,12 @@ const err = {
       'receipt_invalid',
       'The receipt must be a JPEG, PNG or WebP picture.',
       HttpStatus.UNPROCESSABLE_ENTITY,
+    ),
+  paymentNumberUsed: () =>
+    new WalletError(
+      'payment_number_used',
+      'A deposit with this payment number was already sent.',
+      HttpStatus.CONFLICT,
     ),
   tooManyPending: () =>
     new WalletError(
@@ -193,6 +200,7 @@ export class WalletService {
     const kind = detectImage(file.buffer);
     if (!kind) throw err.receiptInvalid();
     await this.checkPendingLimit(userId, 'DEPOSIT');
+    if (dto.paymentNumber) await this.checkPaymentNumber(dto.paymentNumber);
 
     const receiptFile = await saveImage(receiptsDir(), file.buffer, kind);
     try {
@@ -205,6 +213,7 @@ export class WalletService {
             requestedAmount: amount,
             amount,
             receiptFile,
+            paymentNumber: dto.paymentNumber ?? null,
             userNote: dto.note ?? null,
           },
         });
@@ -319,13 +328,18 @@ export class WalletService {
     const where: Prisma.WalletRequestWhereInput = {
       ...(q.type ? { type: q.type } : {}),
       ...(q.status ? { status: q.status } : {}),
-      // Every word must match the phone or a name: "Wallet Tester", "0750".
+      // Every word must match the phone, a name or the payment number: "Wallet Tester", "0750".
       ...(searchWords(q.search).length
         ? {
             AND: searchWords(q.search).map((w) => ({
-              user: {
-                OR: [{ phone: { contains: w } }, { firstName: { contains: w } }, { lastName: { contains: w } }],
-              },
+              OR: [
+                { paymentNumber: { contains: w } },
+                {
+                  user: {
+                    OR: [{ phone: { contains: w } }, { firstName: { contains: w } }, { lastName: { contains: w } }],
+                  },
+                },
+              ],
             })),
           }
         : {}),
@@ -504,6 +518,14 @@ export class WalletService {
     if (pending >= MAX_PENDING_PER_TYPE) throw err.tooManyPending();
   }
 
+  /** One transfer is credited once: its number is free again only if that deposit was declined or cancelled. */
+  private async checkPaymentNumber(paymentNumber: string) {
+    const used = await this.prisma.walletRequest.count({
+      where: { type: 'DEPOSIT', paymentNumber, status: { in: ['PENDING', 'APPROVED'] } },
+    });
+    if (used > 0) throw err.paymentNumberUsed();
+  }
+
   private async announce(req: WalletRequest, balanceMoved: boolean) {
     this.ws.emitToUser(req.userId, 'wallet:updated', { id: req.id, status: req.status });
     if (balanceMoved) {
@@ -521,6 +543,7 @@ export class WalletService {
       requestedAmount: Number(r.requestedAmount),
       amount: Number(r.amount),
       hasReceipt: !!r.receiptFile,
+      paymentNumber: r.paymentNumber,
       payoutAccount: r.payoutAccount,
       payoutName: r.payoutName,
       userNote: r.userNote,

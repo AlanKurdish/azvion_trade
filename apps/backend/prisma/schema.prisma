@@ -337,6 +337,8 @@ model WalletRequest {
   appliedAmount   Decimal             @default(0) @map("applied_amount") @db.Decimal(18, 2)
   /// Deposit receipt file name in the private storage folder.
   receiptFile     String?             @map("receipt_file") @db.VarChar(100)
+  /// Deposit: the payment number FIB shows on the transfer.
+  paymentNumber   String?             @map("payment_number") @db.VarChar(50)
   /// Withdrawal: the FIB number or account the money goes to, and its holder.
   payoutAccount   String?             @map("payout_account") @db.VarChar(50)
   payoutName      String?             @map("payout_name") @db.VarChar(100)
@@ -354,6 +356,7 @@ model WalletRequest {
 
   @@index([userId, createdAt])
   @@index([type, status, createdAt])
+  @@index([paymentNumber])
   @@map("wallet_requests")
 }
 

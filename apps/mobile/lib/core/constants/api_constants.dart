@@ -42,7 +42,8 @@ class ApiConstants {
 
   // Settings
   static const String privacyPolicy = '/settings/privacy-policy';
-  static const String demoMode = '/settings/demo-mode';
+  /// Released version per store, force update, maintenance (see AppConfig).
+  static const String appConfig = '/settings/app-config';
 
   // Slideshow
   static const String slideshow = '/slideshow';

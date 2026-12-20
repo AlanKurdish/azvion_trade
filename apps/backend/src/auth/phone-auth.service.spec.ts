@@ -5,7 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AuthService } from './auth.service';
-import { PhoneRegisterDto } from './dto/phone-auth.dto';
+import { PhoneRegisterDto, VerifyOtpDto } from './dto/phone-auth.dto';
 import { PhoneAuthError, PhoneAuthService } from './phone-auth.service';
 import { SmsService } from '../sms/sms.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -150,7 +150,7 @@ describe('PhoneAuthService', () => {
 
   it('signs a new user up: request, verify, register', async () => {
     const sent = await service.requestOtp({ phone: '07501234567', language: 'ckb' });
-    expect(sent).toEqual({ status: 'sent', phone: PHONE, expires_in: 300, resend_in: 60 });
+    expect(sent).toEqual({ status: 'sent', phone: PHONE, expires_in: 300, resend_in: 60, code_length: 6 });
     expect(sms.sendOtp).toHaveBeenCalledWith(PHONE, expect.stringMatching(/^\d{6}$/), 'ckb');
     expect(prisma.otps[0].codeHash).not.toContain(lastCode());
 
@@ -291,6 +291,57 @@ describe('PhoneAuthService', () => {
     await expect(service.requestOtp({ phone: PHONE })).resolves.toMatchObject({ status: 'sent' });
   });
 
+  it('stores first and last name when the app sends them apart', async () => {
+    await service.requestOtp({ phone: PHONE });
+    await service.verifyOtp({ phone: PHONE, code: lastCode() });
+    await service.register(registerDto({ name: undefined, firstName: 'Aram', lastName: 'Hassan Ali' }));
+    expect(prisma.users[0]).toMatchObject({ firstName: 'Aram', lastName: 'Hassan Ali' });
+  });
+
+  describe('OTP_TEST_CODE', () => {
+    it('sends no SMS and the test code signs the user up', async () => {
+      env.OTP_TEST_CODE = '0000';
+      await expect(service.requestOtp({ phone: PHONE })).resolves.toMatchObject({ status: 'sent', code_length: 4 });
+      expect(sms.sendOtp).not.toHaveBeenCalled();
+      expect(await errorOf(service.verifyOtp({ phone: PHONE, code: '1234' }))).toMatchObject({ code: 'otp_invalid' });
+      await expect(service.verifyOtp({ phone: PHONE, code: '0000' })).resolves.toMatchObject({ status: 'verified' });
+      await expect(service.register(registerDto())).resolves.toMatchObject({ accessToken: 'access' });
+    });
+
+    it('works on a server with no SMS key too', async () => {
+      Object.assign(env, { OTP_TEST_CODE: '0000', APP_ENV: 'production' });
+      sms.isLive = false;
+      await expect(service.requestOtp({ phone: PHONE })).resolves.toMatchObject({ status: 'sent' });
+      await expect(service.verifyOtp({ phone: PHONE, code: '0000' })).resolves.toMatchObject({ status: 'verified' });
+    });
+
+    it('still limits tries: 5 wrong codes and 0000 stops working', async () => {
+      env.OTP_TEST_CODE = '0000';
+      await service.requestOtp({ phone: PHONE });
+      for (let i = 0; i < 5; i++) await errorOf(service.verifyOtp({ phone: PHONE, code: '9999' }));
+      expect(await errorOf(service.verifyOtp({ phone: PHONE, code: '0000' }))).toMatchObject({ code: 'too_many_attempts' });
+    });
+
+    it('tells the app the code length when a code was sent a moment ago', async () => {
+      env.OTP_TEST_CODE = '0000';
+      await service.requestOtp({ phone: PHONE });
+      expect(await errorOf(service.requestOtp({ phone: PHONE }))).toMatchObject({ code: 'resend_too_soon', code_length: 4 });
+    });
+
+    it('is off when unset: a real 6-digit code is sent and 0000 is wrong', async () => {
+      await expect(service.requestOtp({ phone: PHONE })).resolves.toMatchObject({ code_length: 6 });
+      expect(sms.sendOtp).toHaveBeenCalledWith(PHONE, expect.stringMatching(/^\d{6}$/), 'en');
+      expect(await errorOf(service.verifyOtp({ phone: PHONE, code: '0000' }))).toMatchObject({ code: 'otp_invalid' });
+      await expect(service.verifyOtp({ phone: PHONE, code: lastCode() })).resolves.toMatchObject({ status: 'verified' });
+    });
+
+    it.each(['abc', '00', '0000000'])('ignores %s and sends a real code', async (value) => {
+      env.OTP_TEST_CODE = value;
+      await service.requestOtp({ phone: PHONE });
+      expect(sms.sendOtp).toHaveBeenCalledWith(PHONE, expect.stringMatching(/^\d{6}$/), 'en');
+    });
+  });
+
   describe('debug_code', () => {
     it('is returned on a local machine with OTP_DEBUG and no SMS key', async () => {
       Object.assign(env, { APP_ENV: 'local', OTP_DEBUG: 'true' });
@@ -308,6 +359,19 @@ describe('PhoneAuthService', () => {
       const res = await service.requestOtp({ phone: PHONE });
       expect(res).not.toHaveProperty('debug_code');
     });
+  });
+});
+
+describe('VerifyOtpDto', () => {
+  it.each([
+    ['0000', true],
+    ['123456', true],
+    ['123', false],
+    ['1234567', false],
+    ['12a4', false],
+  ])('%s valid: %s', async (code, ok) => {
+    const errors = await validate(plainToInstance(VerifyOtpDto, { phone: PHONE, code }));
+    expect(errors.length === 0).toBe(ok);
   });
 });
 
@@ -332,7 +396,20 @@ describe('PhoneRegisterDto', () => {
     expect(dto).toMatchObject({ name: 'Aram Hassan', gender: 'male', age: 30 });
   });
 
+  it('accepts first and last name apart, as newer apps send them', async () => {
+    const { dto, fields } = await check({ name: undefined, firstName: ' Aram ', lastName: 'Hassan ' });
+    expect(fields).toEqual([]);
+    expect(dto).toMatchObject({ firstName: 'Aram', lastName: 'Hassan' });
+  });
+
   it.each([
+    [{ name: undefined, firstName: 'Aram' }, 'lastName'],
+    [{ name: undefined, firstName: 'Aram', lastName: ' ' }, 'lastName'],
+    [{ name: undefined }, 'firstName'],
+    [{ firstName: 5 }, 'firstName'],
+    [{ name: 5, lastName: 'Hassan' }, 'name'],
+    [{ name: 'Aram Hassan', firstName: '' }, 'firstName'],
+    [{ name: 'Aram Hassan', firstName: 'Aram' }, 'lastName'],
     [{ passwordConfirmation: 'secret124' }, 'passwordConfirmation'],
     [{ password: 'short', passwordConfirmation: 'short' }, 'password'],
     [{ age: 17 }, 'age'],

@@ -7,24 +7,35 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { AdminUpdateUserDto } from './dto/update-user.dto';
+import { normalizeIraqiPhone, phoneVariants } from '../auth/phone.util';
+
+/** One user as the app's profile and the admin's user page show it. */
+const profileSelect = {
+  id: true,
+  phone: true,
+  firstName: true,
+  lastName: true,
+  role: true,
+  isActive: true,
+  language: true,
+  gender: true,
+  age: true,
+  createdAt: true,
+  balance: { select: { amount: true } },
+} as const;
 
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
   async create(dto: CreateUserDto) {
-    const existing = await this.prisma.user.findUnique({
-      where: { phone: dto.phone },
-    });
-    if (existing) {
-      throw new ConflictException('Phone number already registered');
-    }
+    const phone = await this.freePhone(dto.phone);
 
     const hashedPassword = await bcrypt.hash(dto.password, 12);
 
     const user = await this.prisma.user.create({
       data: {
-        phone: dto.phone,
+        phone,
         password: hashedPassword,
         firstName: dto.firstName,
         lastName: dto.lastName,
@@ -78,19 +89,7 @@ export class UsersService {
   async findOne(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: {
-        id: true,
-        phone: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-        isActive: true,
-        language: true,
-        gender: true,
-        age: true,
-        createdAt: true,
-        balance: { select: { amount: true } },
-      },
+      select: profileSelect,
     });
 
     if (!user) {
@@ -101,19 +100,37 @@ export class UsersService {
   }
 
   async update(id: string, dto: AdminUpdateUserDto) {
-    await this.findOne(id);
+    const current = await this.findOne(id);
+    const data = { ...dto };
+    // The admin form always sends the number. Left as it was, it is not checked
+    // again, so an old account can still be edited.
+    if (data.phone == null || data.phone.trim() === current.phone) delete data.phone;
+    else data.phone = await this.freePhone(data.phone, id);
+
     return this.prisma.user.update({
       where: { id },
-      data: dto,
-      select: {
-        id: true,
-        phone: true,
-        firstName: true,
-        lastName: true,
-        isActive: true,
-        language: true,
-      },
+      data,
+      select: profileSelect,
     });
+  }
+
+  /**
+   * The spelling to store a number under (+964... for an Iraqi mobile, as phone
+   * signup does), after checking that no other account has it in any spelling.
+   * Login prefers an exact match, so a second spelling would lock its owner out.
+   */
+  private async freePhone(input: string, exceptId?: string): Promise<string> {
+    const raw = input.trim();
+    const normalized = normalizeIraqiPhone(raw);
+    const taken = await this.prisma.user.findFirst({
+      where: {
+        phone: { in: normalized ? [raw, ...phoneVariants(normalized)] : [raw] },
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+      },
+      select: { id: true },
+    });
+    if (taken) throw new ConflictException('Phone number already registered');
+    return normalized ?? raw;
   }
 
   async resetPassword(id: string, newPassword: string) {

@@ -9,13 +9,16 @@ import '../../data/datasources/auth_remote_datasource.dart';
 import '../signup_support.dart';
 import 'signup_profile_page.dart';
 
-/// Signup step 2: the 6-digit SMS code. Verifies as soon as 6 digits are in.
+/// Signup step 2: the SMS code. Verifies as soon as every box is filled.
 class SignupOtpPage extends StatefulWidget {
-  const SignupOtpPage({super.key, required this.phone, this.resendIn = 60, this.debugCode});
+  const SignupOtpPage({super.key, required this.phone, this.resendIn = 60, this.codeLength = 6, this.debugCode});
 
   /// E.164, +9647XXXXXXXXX.
   final String phone;
   final int resendIn;
+
+  /// Digits in the code, from the server: 6, or 4 for the test code 0000.
+  final int codeLength;
 
   /// Only on a local test server with no SMS gateway (debug builds).
   final String? debugCode;
@@ -32,10 +35,12 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
   bool _resending = false;
   String? _error;
   String? _debugCode;
+  late int _length;
 
   @override
   void initState() {
     super.initState();
+    _length = widget.codeLength;
     _debugCode = widget.debugCode;
     _secondsLeft = widget.resendIn;
     _tick();
@@ -69,7 +74,7 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
   Future<void> _verify() async {
     final t = AppLocalizations.of(context);
     final code = _code.text;
-    if (code.length != 6 || _verifying) return;
+    if (code.length != _length || _verifying) return;
 
     setState(() {
       _verifying = true;
@@ -107,6 +112,7 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
       setState(() {
         _resending = false;
         _debugCode = kDebugMode ? res['debug_code']?.toString() : null;
+        _length = (res['code_length'] as num?)?.toInt() ?? _length;
       });
       _startCountdown((res['resend_in'] as num?)?.toInt() ?? 60);
       messenger.showSnackBar(SnackBar(content: Text(t.tr('codeResent'))));
@@ -115,6 +121,7 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
       setState(() {
         _resending = false;
         _error = apiErrorText(t, e);
+        _length = apiCodeLength(e) ?? _length;
       });
       final wait = apiRetryAfter(e);
       if (wait != null) _startCountdown(wait);
@@ -149,7 +156,9 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
       ),
       content: [
         OtpCodeField(
+          key: ValueKey(_length),
           controller: _code,
+          length: _length,
           // Stays enabled while verifying so it keeps focus and the keyboard.
           hasError: _error != null,
           onCompleted: (_) => _verify(),
@@ -189,7 +198,7 @@ class _SignupOtpPageState extends State<SignupOtpPage> {
             builder: (context, value, _) => PrimaryButton(
               label: t.tr('verify'),
               busy: _verifying,
-              onPressed: value.text.length == 6 ? _verify : null,
+              onPressed: value.text.length == _length ? _verify : null,
             ),
           ),
           const SizedBox(height: 14),

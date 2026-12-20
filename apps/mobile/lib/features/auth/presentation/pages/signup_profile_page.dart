@@ -11,7 +11,7 @@ import '../../data/datasources/auth_remote_datasource.dart';
 import '../bloc/auth_bloc.dart';
 import '../signup_support.dart';
 
-/// Signup step 3: name, gender, age and password. Creates the account and
+/// Signup step 3: first and last name, gender, age and password. Creates the account and
 /// signs the user in.
 class SignupProfilePage extends StatefulWidget {
   const SignupProfilePage({super.key, required this.phone});
@@ -27,7 +27,8 @@ class _SignupProfilePageState extends State<SignupProfilePage> {
   static const minAge = 18;
 
   final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
+  final _firstName = TextEditingController();
+  final _lastName = TextEditingController();
   final _age = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
@@ -48,7 +49,8 @@ class _SignupProfilePageState extends State<SignupProfilePage> {
   @override
   void dispose() {
     _privacyTap.dispose();
-    _name.dispose();
+    _firstName.dispose();
+    _lastName.dispose();
     _age.dispose();
     _password.dispose();
     _confirm.dispose();
@@ -69,7 +71,8 @@ class _SignupProfilePageState extends State<SignupProfilePage> {
     try {
       final data = await sl<AuthRemoteDatasource>().register(
         phone: widget.phone,
-        name: _name.text.trim().replaceAll(RegExp(r'\s+'), ' '),
+        firstName: _clean(_firstName.text),
+        lastName: _clean(_lastName.text),
         gender: _gender!,
         age: int.parse(_digits(_age.text)),
         password: _password.text,
@@ -96,6 +99,9 @@ class _SignupProfilePageState extends State<SignupProfilePage> {
       }
     }
   }
+
+  /// Trimmed, with runs of spaces made one.
+  static String _clean(String? s) => (s ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
 
   /// Western digits from Arabic-Indic or Persian input.
   static String _digits(String s) => s
@@ -136,16 +142,38 @@ class _SignupProfilePageState extends State<SignupProfilePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FieldLabel(
-                  label: t.tr('fullName'),
-                  child: TextFormField(
-                    controller: _name,
-                    textCapitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.name],
-                    inputFormatters: [LengthLimitingTextInputFormatter(100)],
-                    validator: (v) => (v ?? '').trim().length < 2 ? t.tr('nameRequired') : null,
-                  ),
+                // The users table keeps first and last name apart.
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: FieldLabel(
+                        label: t.tr('firstName'),
+                        child: TextFormField(
+                          controller: _firstName,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.givenName],
+                          inputFormatters: [LengthLimitingTextInputFormatter(100)],
+                          validator: (v) => _clean(v).length < 2 ? t.tr('firstNameRequired') : null,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FieldLabel(
+                        label: t.tr('lastName'),
+                        child: TextFormField(
+                          controller: _lastName,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.familyName],
+                          inputFormatters: [LengthLimitingTextInputFormatter(100)],
+                          validator: (v) => _clean(v).length < 2 ? t.tr('lastNameRequired') : null,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 18),
                 Row(

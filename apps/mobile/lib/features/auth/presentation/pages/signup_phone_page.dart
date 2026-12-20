@@ -54,6 +54,7 @@ class _SignupPhonePageState extends State<SignupPhonePage> {
         builder: (_) => SignupOtpPage(
           phone: phone,
           resendIn: (res['resend_in'] as num?)?.toInt() ?? 60,
+          codeLength: (res['code_length'] as num?)?.toInt() ?? 6,
           debugCode: kDebugMode ? res['debug_code']?.toString() : null,
         ),
       ));
@@ -64,7 +65,11 @@ class _SignupPhonePageState extends State<SignupPhonePage> {
       if (code == 'resend_too_soon') {
         setState(() => _busy = false);
         await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => SignupOtpPage(phone: phone, resendIn: apiRetryAfter(e) ?? 60),
+          builder: (_) => SignupOtpPage(
+            phone: phone,
+            resendIn: apiRetryAfter(e) ?? 60,
+            codeLength: apiCodeLength(e) ?? 6,
+          ),
         ));
         return;
       }

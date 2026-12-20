@@ -84,6 +84,7 @@ class FakePrisma {
         status: 'PENDING',
         appliedAmount: D(0),
         receiptFile: null,
+        paymentNumber: null,
         payoutAccount: null,
         payoutName: null,
         userNote: null,
@@ -321,6 +322,24 @@ describe('WalletService', () => {
       });
     });
 
+    it('keeps the payment number and refuses the same transfer twice', async () => {
+      const { service } = setup();
+      const deposit = (user: string, paymentNumber?: string) =>
+        service.createDeposit(user, { amount: 10, paymentNumber }, { buffer: PNG });
+      const first = await deposit(USER, 'FIB123');
+      expect(first.paymentNumber).toBe('FIB123');
+      expect(await codeOf(deposit(USER, 'FIB123'))).toMatchObject({ statusCode: 409, code: 'payment_number_used' });
+      expect(await codeOf(deposit('user-2', 'FIB123'))).toMatchObject({ code: 'payment_number_used' });
+
+      await service.transition(first.id, { actor: ADMIN, status: 'APPROVED' });
+      expect(await codeOf(deposit(USER, 'FIB123'))).toMatchObject({ code: 'payment_number_used' });
+      // A declined request may be sent again, for example with a better picture.
+      await service.transition(first.id, { actor: ADMIN, status: 'DECLINED' });
+      await expect(deposit(USER, 'FIB123')).resolves.toMatchObject({ status: 'PENDING' });
+      // Version 1.0.2 sends no number.
+      await expect(deposit(USER)).resolves.toMatchObject({ paymentNumber: null });
+    });
+
     it('stores the receipt under a new name and serves it to the owner and admins only', async () => {
       const { service } = setup();
       const req = await makeRequest(service, 'DEPOSIT');
@@ -360,6 +379,15 @@ describe('WalletService', () => {
       expect(dto.note).toBeUndefined();
       const bad = plainToInstance(CreateDepositDto, { amount: '0.5' });
       expect((await validate(bad)).map((e) => e.property)).toEqual(['amount']);
+    });
+
+    it('reads a payment number in one spelling', async () => {
+      const read = (paymentNumber: string) => plainToInstance(CreateDepositDto, { amount: '10', paymentNumber });
+      expect(read(' 1234 5678 ').paymentNumber).toBe('12345678');
+      expect(read('١٢٣۴').paymentNumber).toBe('1234');
+      expect(read('FIB-9a').paymentNumber).toBe('FIB-9a');
+      expect(read('   ').paymentNumber).toBeUndefined();
+      expect((await validate(read('9'.repeat(51)))).map((e) => e.property)).toEqual(['paymentNumber']);
     });
 
     it('lets the admin pick only pending, approved or declined', async () => {

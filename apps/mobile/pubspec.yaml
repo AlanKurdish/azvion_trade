@@ -1,7 +1,7 @@
 name: azin_forex
 description: "Azin Forex Trading Application"
 publish_to: 'none'
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.9.2
@@ -24,6 +24,7 @@ dependencies:
   url_launcher: ^6.3.1
   flutter_widget_from_html_core: ^0.17.2
   image_picker: ^1.2.4
+  package_info_plus: ^9.0.1
 
 dev_dependencies:
   flutter_test:
@@ -34,13 +35,21 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.3
 
 flutter_launcher_icons:
+  # Icon A: the AZ mark on the Gold & Graphite background. Sources in assets/launcher
+  # (not bundled in the app). Regenerate with: dart run flutter_launcher_icons
   android: true
   ios: true
-  image_path: "assets/icon.png"
+  image_path: "assets/launcher/icon_a.png"
   remove_alpha_ios: true
-  background_color_ios: "#0a0e1a"
-  adaptive_icon_background: "#0a0e1a"
-  adaptive_icon_foreground: "assets/icon.png"
+  background_color_ios: "#0B0E14"
+  adaptive_icon_background: "assets/launcher/icon_a_background.png"
+  adaptive_icon_foreground: "assets/launcher/icon_a_foreground.png"
+  adaptive_icon_foreground_inset: 0
+  web:
+    generate: true
+    image_path: "assets/launcher/icon_a.png"
+    background_color: "#0B0E14"
+    theme_color: "#0B0E14"
 
 flutter:
   uses-material-design: true

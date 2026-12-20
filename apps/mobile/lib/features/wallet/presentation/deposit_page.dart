@@ -25,7 +25,8 @@ Future<({Uint8List bytes, String name})?> _pickWithImagePicker(ImageSource sourc
   return (bytes: await file.readAsBytes(), name: file.name);
 }
 
-/// Send money to the FIB account, then upload the transfer screenshot.
+/// A deposit in two steps: first only the FIB number to pay, then, once the
+/// user says the payment is sent, its number, amount and screenshot.
 class DepositPage extends StatefulWidget {
   const DepositPage({super.key, required this.fib, this.picker = _pickWithImagePicker, this.datasource});
 
@@ -38,11 +39,19 @@ class DepositPage extends StatefulWidget {
 }
 
 class _DepositPageState extends State<DepositPage> {
+  final _paymentNumber = TextEditingController();
   final _amount = TextEditingController();
   final _note = TextEditingController();
+  final _paymentNumberKey = GlobalKey();
+  final _amountKey = GlobalKey();
+  final _receiptKey = GlobalKey();
   Uint8List? _receipt;
   String _receiptName = 'receipt.jpg';
   bool _busy = false;
+
+  /// The user sent the payment and is on the second step.
+  bool _paid = false;
+  String? _paymentNumberError;
   String? _amountError;
   String? _receiptError;
   String? _error;
@@ -51,6 +60,7 @@ class _DepositPageState extends State<DepositPage> {
 
   @override
   void dispose() {
+    _paymentNumber.dispose();
     _amount.dispose();
     _note.dispose();
     super.dispose();
@@ -106,6 +116,7 @@ class _DepositPageState extends State<DepositPage> {
     final amount = parseAmount(_amount.text);
     setState(() {
       _error = null;
+      _paymentNumberError = _paymentNumber.text.trim().isEmpty ? t.tr('walletPaymentNumberRequired') : null;
       _amountError = amount == null
           ? t.tr('walletAmountRequired')
           : amount < _minAmount
@@ -115,11 +126,26 @@ class _DepositPageState extends State<DepositPage> {
           : null;
       _receiptError = _receipt == null ? t.tr('err_receipt_required') : null;
     });
-    if (_amountError != null || _receiptError != null) return;
+    final firstWrong = _paymentNumberError != null
+        ? _paymentNumberKey
+        : _amountError != null
+        ? _amountKey
+        : _receiptError != null
+        ? _receiptKey
+        : null;
+    if (firstWrong != null) {
+      // The field may be above the screen: the button is at the bottom.
+      final field = firstWrong.currentContext;
+      if (field != null) {
+        Scrollable.ensureVisible(field, alignment: 0.1, duration: const Duration(milliseconds: 250));
+      }
+      return;
+    }
     setState(() => _busy = true);
     try {
       await (widget.datasource ?? sl<WalletDatasource>()).deposit(
         amount: amount!,
+        paymentNumber: _paymentNumber.text,
         receipt: _receipt!,
         filename: _receiptName,
         note: _note.text,
@@ -135,79 +161,137 @@ class _DepositPageState extends State<DepositPage> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(t.tr('deposit'))),
-      body: !_open
-          ? EmptyState(
-              icon: Icons.lock_clock_outlined,
-              title: t.tr('walletDepositsClosed'),
-              message: t.tr('walletDepositsClosedHint'),
-            )
-          : GestureDetector(
-              onTap: () => FocusScope.of(context).unfocus(),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  _Step(number: 1, title: t.tr('walletStepSend')),
-                  _FibCard(fib: widget.fib),
-                  const SizedBox(height: 24),
-                  _Step(number: 2, title: t.tr('walletStepAmount')),
-                  FieldLabel(
-                    label: t.tr('walletAmountYouSent'),
-                    helper: t.tr('walletAmountHint'),
-                    child: Directionality(
-                      // Amounts read left to right in every language: "$ 250.00".
-                      textDirection: TextDirection.ltr,
-                      child: TextField(
-                        key: const Key('depositAmount'),
-                        controller: _amount,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        inputFormatters: amountInputFormatters,
-                        textDirection: TextDirection.ltr,
-                        textInputAction: TextInputAction.done,
-                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                        decoration: InputDecoration(prefixText: '\$ ', hintText: '0.00', errorText: _amountError),
-                        onChanged: (_) {
-                          if (_amountError != null) setState(() => _amountError = null);
-                        },
-                      ),
-                    ),
+    return PopScope(
+      // From the second step, back returns to the number; nothing typed is lost.
+      canPop: !_paid,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) setState(() => _paid = false);
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(t.tr('deposit'))),
+        body: !_open
+            ? EmptyState(
+                icon: Icons.lock_clock_outlined,
+                title: t.tr('walletDepositsClosed'),
+                message: t.tr('walletDepositsClosedHint'),
+              )
+            : GestureDetector(
+                onTap: () => FocusScope.of(context).unfocus(),
+                child: SingleChildScrollView(
+                  // Each step starts at its top.
+                  key: ValueKey(_paid),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _paid ? _detailsStep(t) : _payStep(t),
                   ),
-                  const SizedBox(height: 24),
-                  _Step(number: 3, title: t.tr('walletStepReceipt')),
-                  _ReceiptBox(
-                    bytes: _receipt,
-                    error: _receiptError,
-                    onPick: _busy ? null : _pick,
-                    onRemove: _busy ? null : () => setState(() => _receipt = null),
-                  ),
-                  const SizedBox(height: 18),
-                  FieldLabel(
-                    label: t.tr('walletNoteOptional'),
-                    child: TextField(
-                      controller: _note,
-                      maxLength: 500,
-                      maxLines: 3,
-                      minLines: 1,
-                      decoration: InputDecoration(hintText: t.tr('walletNoteHint'), counterText: ''),
-                    ),
-                  ),
-                  if (_error != null) ...[const SizedBox(height: 16), InlineNote(text: _error!, error: true)],
-                  const SizedBox(height: 20),
-                  PrimaryButton(
-                    key: const Key('depositSubmit'),
-                    label: t.tr('walletSubmitDeposit'),
-                    icon: Icons.send_rounded,
-                    busy: _busy,
-                    onPressed: _submit,
-                  ),
-                  const SizedBox(height: 12),
-                  InlineNote(text: t.tr('walletDepositReviewNote')),
-                ],
+                ),
               ),
-            ),
+      ),
     );
   }
+
+  /// Step 1: where to send the payment, and nothing to fill in.
+  List<Widget> _payStep(AppLocalizations t) => [
+    _Step(number: 1, title: t.tr('walletStepSend')),
+    _FibCard(fib: widget.fib),
+    const SizedBox(height: 16),
+    Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        t.tr('walletStepSendHint'),
+        style: TextStyle(fontSize: 14, height: 1.5, color: context.colors.muted),
+      ),
+    ),
+    const SizedBox(height: 24),
+    PrimaryButton(
+      key: const Key('depositPaid'),
+      label: t.tr('walletPaidButton'),
+      icon: Icons.check_rounded,
+      onPressed: () => setState(() => _paid = true),
+    ),
+  ];
+
+  /// Step 2: proof of the payment.
+  List<Widget> _detailsStep(AppLocalizations t) => [
+    _Step(number: 2, title: t.tr('walletStepDetails')),
+    const SizedBox(height: 4),
+    FieldLabel(
+      key: _paymentNumberKey,
+      label: t.tr('walletPaymentNumber'),
+      helper: t.tr('walletPaymentNumberHint'),
+      child: TextField(
+        key: const Key('depositPaymentNumber'),
+        controller: _paymentNumber,
+        maxLength: 50,
+        textDirection: TextDirection.ltr,
+        textInputAction: TextInputAction.next,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        decoration: InputDecoration(errorText: _paymentNumberError, counterText: ''),
+        onChanged: (_) {
+          if (_paymentNumberError != null) setState(() => _paymentNumberError = null);
+        },
+      ),
+    ),
+    const SizedBox(height: 18),
+    FieldLabel(
+      key: _amountKey,
+      label: t.tr('walletAmountYouSent'),
+      helper: t.tr('walletAmountHint'),
+      child: Directionality(
+        // Amounts read left to right in every language: "$ 250.00".
+        textDirection: TextDirection.ltr,
+        child: TextField(
+          key: const Key('depositAmount'),
+          controller: _amount,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: amountInputFormatters,
+          textDirection: TextDirection.ltr,
+          textInputAction: TextInputAction.done,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          decoration: InputDecoration(prefixText: '\$ ', hintText: '0.00', errorText: _amountError),
+          onChanged: (_) {
+            if (_amountError != null) setState(() => _amountError = null);
+          },
+        ),
+      ),
+    ),
+    const SizedBox(height: 18),
+    FieldLabel(
+      key: _receiptKey,
+      label: t.tr('walletStepReceipt'),
+      child: _ReceiptBox(
+        bytes: _receipt,
+        error: _receiptError,
+        onPick: _busy ? null : _pick,
+        onRemove: _busy ? null : () => setState(() => _receipt = null),
+      ),
+    ),
+    const SizedBox(height: 18),
+    FieldLabel(
+      label: t.tr('walletNoteOptional'),
+      child: TextField(
+        controller: _note,
+        maxLength: 500,
+        maxLines: 3,
+        minLines: 1,
+        decoration: InputDecoration(hintText: t.tr('walletNoteHint'), counterText: ''),
+      ),
+    ),
+    if (_error != null) ...[const SizedBox(height: 16), InlineNote(text: _error!, error: true)],
+    const SizedBox(height: 20),
+    PrimaryButton(
+      key: const Key('depositSubmit'),
+      label: t.tr('walletSubmitDeposit'),
+      icon: Icons.send_rounded,
+      busy: _busy,
+      onPressed: _submit,
+    ),
+    const SizedBox(height: 12),
+    InlineNote(text: t.tr('walletDepositReviewNote')),
+  ];
 }
 
 class _Step extends StatelessWidget {
@@ -285,6 +369,8 @@ class _FibCard extends StatelessWidget {
                   fib.account,
                   key: const Key('fibAccount'),
                   textDirection: TextDirection.ltr,
+                  // Digits read left to right, but the number sits where the language starts.
+                  textAlign: Directionality.of(context) == TextDirection.rtl ? TextAlign.right : TextAlign.left,
                   style: TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w800,

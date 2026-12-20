@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
 import { v4 as uuidv4 } from 'uuid';
+import WebSocket from 'ws';
 
 export interface MtTradeResult {
   orderId: string;
@@ -30,6 +31,13 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   private connected = false;
   private priceWs: WebSocket | null = null;
   private positionPollTimer: NodeJS.Timeout | null = null;
+  private priceReconnectTimer: NodeJS.Timeout | null = null;
+  private priceWatchdogTimer: NodeJS.Timeout | null = null;
+  private lastPriceAt = 0;
+  private expectPrices = false;
+  private static readonly PRICE_STALE_MS = 30_000;
+  private static readonly PRICE_WATCHDOG_INTERVAL_MS = 15_000;
+  private static readonly PRICE_RECONNECT_DELAY_MS = 5_000;
 
   // Formula cache: mtSymbol -> Array<{ symbolId, formula }>
   private formulaCache: Map<string, Array<{ symbolId: string; formula: string }>> = new Map();
@@ -110,19 +118,57 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   // --- Price WebSocket ---
 
   private async connectPriceStream() {
+    if (this.priceReconnectTimer) {
+      clearTimeout(this.priceReconnectTimer);
+      this.priceReconnectTimer = null;
+    }
+    if (
+      this.priceWs &&
+      (this.priceWs.readyState === WebSocket.OPEN ||
+        this.priceWs.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
     const wsUrl = this.bridgeUrl.replace('http', 'ws') + '/ws/prices';
 
     try {
-      this.priceWs = new WebSocket(wsUrl);
+      const ws = new WebSocket(wsUrl);
+      this.priceWs = ws;
+      this.expectPrices = false;
 
-      this.priceWs.onopen = () => {
+      ws.onopen = async () => {
+        if (this.priceWs !== ws) {
+          // Superseded while connecting — don't let a stale socket take over.
+          try {
+            ws.close();
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
         this.logger.log('Price stream connected');
-        this.refreshFormulaCache();
-        this.subscribeToTradableSymbols();
-        this.subscribeToOpenPositions();
+        try {
+          await this.refreshFormulaCache();
+          await this.subscribeToTradableSymbols();
+          await this.subscribeToOpenPositions();
+          this.lastPriceAt = Date.now();
+          this.startPriceWatchdog();
+        } catch (err) {
+          this.logger.error(
+            'Price stream setup failed, forcing reconnect',
+            err as Error,
+          );
+          try {
+            ws.close();
+          } catch {
+            /* ignore */
+          }
+        }
       };
 
-      this.priceWs.onmessage = (event: any) => {
+      ws.onmessage = (event: any) => {
+        if (this.priceWs !== ws) return;
         try {
           const msg = JSON.parse(
             typeof event.data === 'string'
@@ -130,31 +176,91 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
               : event.data.toString(),
           );
           if (msg.type === 'prices') {
+            this.lastPriceAt = Date.now();
             this.handlePriceUpdate(msg.data);
           } else if (msg.type === 'positions') {
             this.handlePositionUpdate(msg.data);
           }
-        } catch {
-          // ignore parse errors
+        } catch (err) {
+          this.logger.warn(
+            `Price stream parse error: ${(err as Error).message}`,
+          );
         }
       };
 
-      this.priceWs.onclose = () => {
-        this.logger.warn('Price stream disconnected, reconnecting in 5s...');
-        setTimeout(() => this.connectPriceStream(), 5000);
+      ws.onclose = (event: any) => {
+        // A replaced socket's close event can arrive up to 30s late (ws close
+        // timeout) — it must not touch the current connection's state.
+        if (this.priceWs !== ws) return;
+        this.logger.warn(
+          `Price stream disconnected (code=${event?.code} reason=${event?.reason || 'n/a'}), reconnecting in ${MetatraderService.PRICE_RECONNECT_DELAY_MS}ms...`,
+        );
+        this.stopPriceWatchdog();
+        this.priceWs = null;
+        this.scheduleReconnect();
       };
 
-      this.priceWs.onerror = () => {
-        // onclose will fire after this
+      ws.onerror = (event: any) => {
+        if (this.priceWs !== ws) return;
+        this.logger.error(
+          `Price stream error: ${event?.message || event?.error?.message || 'unknown'}`,
+        );
       };
     } catch (error) {
-      this.logger.error('Failed to connect price stream', error);
+      this.logger.error('Failed to connect price stream', error as Error);
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.priceReconnectTimer) return;
+    this.priceReconnectTimer = setTimeout(() => {
+      this.priceReconnectTimer = null;
+      this.connectPriceStream();
+    }, MetatraderService.PRICE_RECONNECT_DELAY_MS);
+  }
+
+  private startPriceWatchdog() {
+    this.stopPriceWatchdog();
+    this.priceWatchdogTimer = setInterval(() => {
+      if (!this.expectPrices) return;
+      const idle = Date.now() - this.lastPriceAt;
+      if (idle > MetatraderService.PRICE_STALE_MS) {
+        this.logger.warn(
+          `Price stream stale (${Math.round(idle / 1000)}s since last tick) — forcing reconnect`,
+        );
+        const ws = this.priceWs;
+        this.priceWs = null;
+        this.stopPriceWatchdog();
+        try {
+          ws?.close();
+        } catch {
+          /* ignore */
+        }
+        this.scheduleReconnect();
+      }
+    }, MetatraderService.PRICE_WATCHDOG_INTERVAL_MS);
+  }
+
+  private stopPriceWatchdog() {
+    if (this.priceWatchdogTimer) {
+      clearInterval(this.priceWatchdogTimer);
+      this.priceWatchdogTimer = null;
     }
   }
 
   private disconnectPriceStream() {
+    this.stopPriceWatchdog();
+    if (this.priceReconnectTimer) {
+      clearTimeout(this.priceReconnectTimer);
+      this.priceReconnectTimer = null;
+    }
     if (this.priceWs) {
-      this.priceWs.close();
+      try {
+        this.priceWs.close();
+      } catch {
+        /* ignore */
+      }
       this.priceWs = null;
     }
   }
@@ -211,7 +317,12 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
    * Public so it can be called when symbols are added/updated.
    */
   async subscribeToTradableSymbols() {
-    if (!this.priceWs || this.priceWs.readyState !== WebSocket.OPEN) return;
+    if (!this.priceWs || this.priceWs.readyState !== WebSocket.OPEN) {
+      this.logger.warn(
+        'subscribeToTradableSymbols skipped: price stream not OPEN',
+      );
+      return;
+    }
 
     const symbols = await this.prisma.symbol.findMany({
       where: { isTradable: true, isDeleted: false },
@@ -219,12 +330,17 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     });
 
     const symbolNames = [...new Set(symbols.map((s) => s.mtSymbol))];
-    if (symbolNames.length > 0) {
-      this.priceWs.send(
-        JSON.stringify({ action: 'subscribe', symbols: symbolNames }),
+    if (symbolNames.length === 0) {
+      this.logger.warn(
+        'No tradable symbols found — price stream will receive nothing. Mark symbols isTradable=true to start streaming.',
       );
-      this.logger.log(`Subscribed to prices: ${symbolNames.join(', ')}`);
+      return;
     }
+    this.priceWs.send(
+      JSON.stringify({ action: 'subscribe', symbols: symbolNames }),
+    );
+    this.expectPrices = true;
+    this.logger.log(`Subscribed to prices: ${symbolNames.join(', ')}`);
   }
 
   /**
@@ -634,6 +750,11 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return { bid: 0, ask: 0 };
     }
+  }
+
+  /** Whether the last contact found MetaTrader connected. */
+  get isConnected(): boolean {
+    return this.connected;
   }
 
   /**

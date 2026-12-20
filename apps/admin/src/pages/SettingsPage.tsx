@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../lib/api';
+import AppControlCard from '../components/AppControlCard';
 
 export default function SettingsPage() {
   const { t } = useTranslation();
@@ -89,6 +90,8 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8">
       <h2 className="text-2xl font-bold">{t('settings.title')}</h2>
+
+      <AppControlCard />
 
       <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155]">
         <h3 className="text-lg font-semibold mb-4">{t('settings.mtConnection')}</h3>
@@ -179,7 +182,7 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {/* Demo Mode toggle */}
+      {/* Demo Mode toggle: only app builds 1.0.2 and older read it */}
       <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155]">
         <div className="flex items-start justify-between gap-4">
           <div>

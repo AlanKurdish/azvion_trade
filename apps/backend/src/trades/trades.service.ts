@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   BadRequestException,
   NotFoundException,
   ForbiddenException,
@@ -11,6 +12,8 @@ import { WsGateway } from '../websocket/websocket.gateway';
 
 @Injectable()
 export class TradesService {
+  private readonly logger = new Logger(TradesService.name);
+
   constructor(
     private prisma: PrismaService,
     private mtService: MetatraderService,
@@ -160,21 +163,20 @@ export class TradesService {
     // `openDebit = customerBuyPrice` is what close() returns to the balance
     // (plus the net P/L). commission is stored separately so the live and
     // realized P/L can subtract the fee.
-    const trade = await this.prisma.$transaction(async (tx) => {
-      // Re-check effective balance inside the transaction (race guard).
-      const currentBalance = await tx.balance.findUnique({ where: { userId } });
-      if (
-        !currentBalance ||
-        Number(currentBalance.amount) + bonusTotal < customerBuyPrice
-      ) {
-        throw new BadRequestException('Insufficient balance');
-      }
-
-      // Deduct the traded amount from the balance (held until close).
-      await tx.balance.update({
-        where: { userId },
+    const saving = this.prisma.$transaction(async (tx) => {
+      // Deduct the traded amount from the balance (held until close). One
+      // conditional update: a withdrawal may have moved the balance while MT5
+      // was answering, and nothing can get between this check and the debit.
+      const debited = await tx.balance.updateMany({
+        where: {
+          userId,
+          amount: { gte: new Prisma.Decimal(customerBuyPrice).minus(bonusTotal).toDecimalPlaces(2) },
+        },
         data: { amount: { decrement: customerBuyPrice } },
       });
+      if (debited.count === 0) {
+        throw new BadRequestException('Insufficient balance');
+      }
 
       const newTrade = await tx.trade.create({
         data: {
@@ -208,6 +210,10 @@ export class TradesService {
 
       return newTrade;
     });
+    const trade = await saving.catch(async (error) => {
+      await this.undoOpenedPosition(mtOrderId, userId);
+      throw error;
+    });
 
     // Step 3: Notify via WebSocket
     console.log(`[TRADE] Emitting trade:opened to user:${userId}`);
@@ -219,6 +225,24 @@ export class TradesService {
     this.wsGateway.emitToUser(userId, 'balance:updated', { balance: updatedBalance?.amount });
 
     return trade;
+  }
+
+  /** Closes a position whose trade could not be saved, so none is left without an owner. */
+  private async undoOpenedPosition(mtOrderId: string | null, userId: string) {
+    // A simulated position was never opened on MetaTrader.
+    if (mtOrderId?.startsWith('mock-')) return;
+    try {
+      if (!mtOrderId) throw new Error('MetaTrader returned no position id');
+      await this.mtService.closePosition(mtOrderId);
+      // While disconnected closePosition only simulates the close.
+      if (!this.mtService.isConnected) throw new Error('MetaTrader is not connected');
+      this.logger.warn(`Closed MT5 position ${mtOrderId}: the trade of user ${userId} could not be saved`);
+    } catch (error) {
+      this.logger.error(
+        `MT5 position ${mtOrderId ?? '(unknown)'} of user ${userId} is open with no saved trade; ` +
+          `close it by hand: ${error instanceof Error ? error.message : error}`,
+      );
+    }
   }
 
   async closeTrade(userId: string, tradeId: string) {

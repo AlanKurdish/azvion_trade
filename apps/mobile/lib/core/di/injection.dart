@@ -22,7 +22,7 @@ final sl = GetIt.instance;
 void initDependencies() {
   // Core
   sl.registerLazySingleton<ApiClient>(() => ApiClient());
-  sl.registerLazySingleton<WebSocketClient>(() => WebSocketClient());
+  sl.registerLazySingleton<WebSocketClient>(() => WebSocketClient(renewLogin: () => sl<ApiClient>().refreshSession()));
 
   // Auth
   sl.registerLazySingleton<AuthRemoteDatasource>(

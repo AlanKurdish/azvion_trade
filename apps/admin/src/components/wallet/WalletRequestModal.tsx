@@ -300,6 +300,24 @@ export default function WalletRequestModal({ id, onClose, onChanged }: Props) {
                 )}
 
                 {isDeposit && (
+                  <div className="bg-[#0f172a] rounded-lg border border-[#334155] p-4 space-y-2">
+                    <p className="text-xs text-gray-400">{t('wallet.paymentNumber')}</p>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-lg break-all" dir="ltr">{detail.paymentNumber || '—'}</span>
+                      {detail.paymentNumber && (
+                        <button
+                          onClick={() => copyAccount(detail.paymentNumber!)}
+                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white shrink-0"
+                        >
+                          {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+                          {copied ? t('wallet.copied') : t('wallet.copy')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {isDeposit && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">{t('wallet.receipt')}</p>
                     {!detail.hasReceipt || receiptFailed ? (

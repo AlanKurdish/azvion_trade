@@ -19,6 +19,8 @@ String shortDateTime(DateTime d) {
 }
 
 /// Parses what the user typed: "1,250.5", "1250,50" or Arabic-Indic digits.
+/// Null when the commas fit neither reading ("1,250,50"): guessing could send
+/// a far larger amount.
 double? parseAmount(String raw) {
   var s = raw.trim();
   const eastern = '٠١٢٣٤٥٦٧٨٩';
@@ -26,11 +28,12 @@ double? parseAmount(String raw) {
   for (var i = 0; i < 10; i++) {
     s = s.replaceAll(eastern[i], '$i').replaceAll(persian[i], '$i');
   }
-  s = s.replaceAll('٫', '.').replaceAll('٬', '').replaceAll(' ', '');
-  // A single comma with one or two digits after it is a decimal comma.
+  s = s.replaceAll('٫', '.').replaceAll('٬', ',').replaceAll(' ', '');
   if (RegExp(r'^\d+,\d{1,2}$').hasMatch(s)) {
+    // A single comma with one or two digits after it is a decimal comma.
     s = s.replaceAll(',', '.');
-  } else {
+  } else if (RegExp(r'^[1-9]\d{0,2}(,\d{3})+(\.\d{0,2})?$').hasMatch(s)) {
+    // Commas between groups of three digits are thousands.
     s = s.replaceAll(',', '');
   }
   if (!RegExp(r'^\d+(\.\d{0,2})?$').hasMatch(s)) return null;

@@ -35,19 +35,27 @@ class FakeAuthDatasource implements AuthRemoteDatasource {
   @override
   Future<Map<String, dynamic>> register({
     required String phone,
-    required String name,
+    required String firstName,
+    required String lastName,
     required String gender,
     required int age,
     required String password,
     required String passwordConfirmation,
     String? language,
   }) {
-    calls['register'] = {'phone': phone, 'name': name, 'gender': gender, 'age': age, 'password': password};
+    calls['register'] = {
+      'phone': phone,
+      'firstName': firstName,
+      'lastName': lastName,
+      'gender': gender,
+      'age': age,
+      'password': password,
+    };
     return onRegister?.call() ??
         Future.value({
           'accessToken': 'a',
           'refreshToken': 'r',
-          'user': {'id': '1', 'phone': phone, 'firstName': name, 'role': 'USER'},
+          'user': {'id': '1', 'phone': phone, 'firstName': firstName, 'role': 'USER'},
         });
   }
 
@@ -135,8 +143,16 @@ void main() {
     await tester.enterText(find.byType(TextField), '12345');
     await tester.tap(find.text('Send code'));
     await tester.pump();
-    expect(find.text('Enter a valid Iraqi mobile number.'), findsOneWidget);
+    expect(find.text('Enter an Iraqi mobile number: 07XX XXX XXXX.'), findsOneWidget);
     expect(ds.calls.containsKey('requestOtp'), isFalse);
+
+    // Not Iraqi mobiles: a Saudi number and an Iraqi landline.
+    for (final number in ['+966 50 123 4567', '+964 66 123 4567']) {
+      await tester.enterText(find.byType(TextField), number);
+      await tester.tap(find.text('Send code'));
+      await tester.pump();
+      expect(ds.calls.containsKey('requestOtp'), isFalse, reason: number);
+    }
 
     // A pasted international number fits the field.
     await tester.enterText(find.byType(TextField), '+964 750 111 0001');
@@ -145,6 +161,23 @@ void main() {
     expect(ds.calls['requestOtp']!['phone'], '+9647501110001');
     expect(ds.calls['requestOtp']!['language'], 'en');
     expect(find.text('Enter the code'), findsOneWidget);
+    expect(tester.widget<OtpCodeField>(find.byType(OtpCodeField)).length, 6);
+    await finish(tester);
+  });
+
+  testWidgets('test code: the server asks for 4 digits and 0000 goes through', (tester) async {
+    ds.onRequestOtp = () => Future.value({'status': 'sent', 'resend_in': 60, 'code_length': 4});
+    await pumpPage(tester, const SignupPhonePage());
+    await tester.enterText(find.byType(TextField), '0750 111 0001');
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<OtpCodeField>(find.byType(OtpCodeField)).length, 4);
+
+    final input = find.descendant(of: find.byType(OtpCodeField), matching: find.byType(TextField));
+    await tester.enterText(input, '0000');
+    await tester.pumpAndSettle();
+    expect(ds.calls['verifyOtp'], {'phone': '+9647501110001', 'code': '0000'});
+    expect(find.text('Tell us about you'), findsOneWidget);
     await finish(tester);
   });
 
@@ -195,17 +228,19 @@ void main() {
 
     await tester.tap(find.text('Create account'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter your full name'), findsOneWidget);
+    expect(find.text('Enter your first name'), findsOneWidget);
+    expect(find.text('Enter your last name'), findsOneWidget);
     expect(find.text('Enter your age'), findsOneWidget);
     expect(find.text('At least 8 characters'), findsOneWidget);
     expect(find.text('Required'), findsOneWidget); // gender
     expect(ds.calls.containsKey('register'), isFalse);
 
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), '  Sara   Ahmed ');
-    await tester.enterText(fields.at(1), '17');
-    await tester.enterText(fields.at(2), 'secret123');
-    await tester.enterText(fields.at(3), 'secret124');
+    await tester.enterText(fields.at(0), '  Sara ');
+    await tester.enterText(fields.at(1), ' Ahmed   Ali ');
+    await tester.enterText(fields.at(2), '17');
+    await tester.enterText(fields.at(3), 'secret123');
+    await tester.enterText(fields.at(4), 'secret124');
     await tester.ensureVisible(find.text('Female')); // the form scrolled to the focused field
     await tester.pumpAndSettle();
     await tester.tap(find.text('Female'));
@@ -215,13 +250,14 @@ void main() {
     expect(find.text('Passwords do not match'), findsOneWidget);
     expect(ds.calls.containsKey('register'), isFalse);
 
-    await tester.enterText(fields.at(1), '٣٠');
-    await tester.enterText(fields.at(3), 'secret123');
+    await tester.enterText(fields.at(2), '٣٠');
+    await tester.enterText(fields.at(4), 'secret123');
     await tester.tap(find.text('Create account'));
     await tester.pumpAndSettle();
     expect(ds.calls['register'], {
       'phone': '+9647501110001',
-      'name': 'Sara Ahmed',
+      'firstName': 'Sara',
+      'lastName': 'Ahmed Ali',
       'gender': 'female',
       'age': 30,
       'password': 'secret123',

@@ -28,6 +28,8 @@ export interface WalletRequest {
   amount: number;
   appliedAmount: number;
   hasReceipt: boolean;
+  /** Deposit: the payment number from the FIB transfer. Missing on requests from app 1.0.2. */
+  paymentNumber: string | null;
   payoutAccount: string | null;
   payoutName: string | null;
   userNote: string | null;

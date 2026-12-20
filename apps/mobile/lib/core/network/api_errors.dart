@@ -10,6 +10,16 @@ String? apiErrorCode(Object error) {
   return null;
 }
 
+/// Digits of the signup code; sent with resend_too_soon so the code screen
+/// can open with the right number of boxes.
+int? apiCodeLength(Object error) {
+  if (error is DioException) {
+    final data = error.response?.data;
+    if (data is Map && data['code_length'] is num) return (data['code_length'] as num).toInt();
+  }
+  return null;
+}
+
 int? apiRetryAfter(Object error) {
   if (error is DioException) {
     final data = error.response?.data;

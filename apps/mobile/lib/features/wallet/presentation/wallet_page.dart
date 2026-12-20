@@ -467,6 +467,8 @@ class _RequestSheetState extends State<_RequestSheet> {
                   strong: true,
                   valueColor: c.goldText,
                 ),
+              if (r.paymentNumber != null)
+                DetailRow(label: t.tr('walletPaymentNumber'), value: r.paymentNumber!, ltr: true),
               DetailRow(label: t.tr('walletRequestedAt'), value: shortDateTime(r.createdAt), ltr: true),
               if (r.reviewedAt != null)
                 DetailRow(label: t.tr('walletReviewedAt'), value: shortDateTime(r.reviewedAt!), ltr: true),

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../bloc/profile_bloc.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/config/app_config.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -191,7 +192,7 @@ class _ProfileContent extends StatelessWidget {
             SettingsRow(
               icon: Icons.info_outline,
               title: t.tr('appVersion'),
-              value: '1.0.0',
+              value: appConfig.version,
             ),
           ],
         ),

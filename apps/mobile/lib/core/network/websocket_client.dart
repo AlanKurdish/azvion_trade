@@ -4,7 +4,23 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../constants/api_constants.dart';
 
 class WebSocketClient {
+  WebSocketClient({this.renewLogin, String? url}) : _url = url ?? ApiConstants.wsUrl;
+
+  /// Gets a new login token when the server rejects the saved one (it lasts
+  /// only 15 minutes). True when a new one was saved.
+  final Future<bool> Function()? renewLogin;
+  final String _url;
+
   io.Socket? _socket;
+
+  /// Goes up with every connect and disconnect, so work that was waiting for
+  /// an older one can tell it is out of date.
+  int _attempt = 0;
+  bool _renewed = false;
+
+  /// Connected without the saved login, because it was rejected.
+  bool _guestFallback = false;
+
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   final _controllers = <String, StreamController<dynamic>>{};
 
@@ -12,18 +28,26 @@ class WebSocketClient {
   // on every connect / reconnect automatically.
   List<String> _activeSubscriptions = [];
 
-  bool get isConnected => _socket?.connected ?? false;
+  // Trades whose live P/L is wanted; the server forgets them on a disconnect.
+  final _activeTrades = <String>{};
 
-  Future<void> connect() async {
+  /// False while connected only as a guest after a rejected login, so the next
+  /// app resume tries the login again.
+  bool get isConnected => (_socket?.connected ?? false) && !_guestFallback;
+
+  Future<void> connect() {
+    _renewed = false;
+    return _open();
+  }
+
+  Future<void> _open({bool asGuest = false}) async {
+    final attempt = ++_attempt;
     // Dispose previous socket if exists (but keep controllers alive)
-    if (_socket != null) {
-      _socket!.clearListeners();
-      _socket!.disconnect();
-      _socket!.dispose();
-      _socket = null;
-    }
+    _close();
+    _guestFallback = asGuest;
 
-    final token = await _storage.read(key: 'access_token');
+    final token = asGuest ? null : await _storage.read(key: 'access_token');
+    if (attempt != _attempt) return;
 
     final builder = io.OptionBuilder()
         .setTransports(['websocket', 'polling'])
@@ -42,18 +66,21 @@ class WebSocketClient {
       builder.setAuth({'token': token});
     }
 
-    print('[WS] Connecting to ${ApiConstants.wsUrl} (token: ${token != null ? 'yes' : 'no'})');
+    print('[WS] Connecting to $_url (token: ${token != null ? 'yes' : 'no'})');
 
-    _socket = io.io(ApiConstants.wsUrl, builder.build());
+    _socket = io.io(_url, builder.build());
 
     _socket!.onConnect((_) {
-      print('[WS] Connected to ${ApiConstants.wsUrl}');
+      print('[WS] Connected to $_url');
       // Re-subscribe to any previously requested price symbols.
       // This handles both the initial case (HTTP symbols arrived before WS
       // connected) and reconnect scenarios.
       if (_activeSubscriptions.isNotEmpty) {
         print('[WS] Re-subscribing to prices: $_activeSubscriptions');
         _socket?.emit('subscribe:prices', {'symbols': _activeSubscriptions});
+      }
+      for (final id in _activeTrades) {
+        _socket?.emit('subscribe:trade', {'tradeId': id});
       }
     });
 
@@ -72,9 +99,10 @@ class WebSocketClient {
     _socket!.on('authenticated', (data) {
       if (data is Map && data['success'] == true) {
         print('[WS] Authenticated (guest: ${data['guest'] ?? false})');
+        _renewed = false;
       } else {
-        print('[WS] Auth failed, disconnecting');
-        _socket?.disconnect();
+        print('[WS] Auth failed, renewing the login');
+        unawaited(_onRejected(attempt));
       }
     });
 
@@ -130,7 +158,29 @@ class WebSocketClient {
     _socket!.connect();
   }
 
+  /// The server refused the token: renew it once and connect again, or stay on
+  /// prices only, which needs no login.
+  Future<void> _onRejected(int attempt) async {
+    final renew = renewLogin;
+    if (!_renewed && renew != null) {
+      _renewed = true;
+      final ok = await renew().catchError((_) => false);
+      if (attempt != _attempt) return;
+      if (ok) return _open();
+    }
+    // Let the socket finish the event it is handling before it is closed.
+    await Future<void>.delayed(Duration.zero);
+    if (attempt != _attempt) return;
+    await _open(asGuest: true);
+  }
+
   void disconnect() {
+    _attempt++;
+    _guestFallback = false;
+    _close();
+  }
+
+  void _close() {
     _socket?.clearListeners();
     _socket?.disconnect();
     _socket?.dispose();
@@ -158,11 +208,18 @@ class WebSocketClient {
   }
 
   void subscribeTrade(String tradeId) {
-    _socket?.emit('subscribe:trade', {'tradeId': tradeId});
+    _activeTrades.add(tradeId);
+    // If not connected, the onConnect handler sends it.
+    if (_socket?.connected == true) {
+      _socket!.emit('subscribe:trade', {'tradeId': tradeId});
+    }
   }
 
   void unsubscribeTrade(String tradeId) {
-    _socket?.emit('unsubscribe:trade', {'tradeId': tradeId});
+    _activeTrades.remove(tradeId);
+    if (_socket?.connected == true) {
+      _socket!.emit('unsubscribe:trade', {'tradeId': tradeId});
+    }
   }
 
   void _emit(String event, dynamic data) {

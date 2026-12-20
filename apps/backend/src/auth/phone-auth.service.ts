@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Gender, Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
@@ -16,6 +16,8 @@ export const MAX_ATTEMPTS = 5;
 export const REGISTER_WINDOW_SECONDS = 30 * 60;
 /** At most this many codes per number per hour. */
 export const MAX_SENDS_PER_HOUR = 5;
+/** Length of a real code; the test code (OTP_TEST_CODE) may be shorter. */
+export const OTP_LENGTH = 6;
 
 export type PhoneAuthErrorCode =
   | 'invalid_phone'
@@ -53,7 +55,7 @@ const err = {
 };
 
 @Injectable()
-export class PhoneAuthService {
+export class PhoneAuthService implements OnModuleInit {
   private readonly logger = new Logger('PhoneAuth');
 
   constructor(
@@ -63,14 +65,31 @@ export class PhoneAuthService {
     private readonly config: ConfigService,
   ) {}
 
-  /** Step 1: send a 6-digit code to a number that has no account yet. */
+  onModuleInit() {
+    const raw = (this.config.get<string>('OTP_TEST_CODE') ?? '').trim();
+    if (!raw) return;
+    if (this.testCode()) {
+      this.logger.warn(
+        `Test sign-up is ON (OTP_TEST_CODE): no SMS is sent and every code is ${raw}. ` +
+          'Anyone can sign up with any free Iraqi number. Remove it before real users sign up.',
+      );
+    } else {
+      this.logger.error('OTP_TEST_CODE must be 4 to 6 digits; it is ignored and real codes are sent.');
+    }
+  }
+
+  /**
+   * Step 1: send a code to a number that has no account yet. The code is 6
+   * random digits, or the test code when OTP_TEST_CODE is set (no SMS then).
+   */
   async requestOtp(dto: RequestOtpDto) {
     const phone = normalizeIraqiPhone(dto.phone);
     if (!phone) throw err.invalidPhone();
     if (await this.isTaken(phone)) throw err.phoneTaken();
 
     const now = new Date();
-    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const testCode = this.testCode();
+    const code = testCode ?? randomInt(0, 10 ** OTP_LENGTH).toString().padStart(OTP_LENGTH, '0');
     const fresh = {
       codeHash: this.hash(phone, code),
       expiresAt: new Date(now.getTime() + OTP_TTL_SECONDS * 1000),
@@ -115,7 +134,8 @@ export class PhoneAuthService {
       }
     }
 
-    const sent = await this.sms.sendOtp(phone, code, dto.language ?? 'en');
+    if (testCode) this.logger.log(`Test code for ${maskPhone(phone)}: no SMS sent (OTP_TEST_CODE)`);
+    const sent = testCode !== null || (await this.sms.sendOtp(phone, code, dto.language ?? 'en'));
     if (!sent) {
       // Let the user try again straight away; the code was never delivered.
       await this.prisma.phoneOtp.update({
@@ -134,6 +154,8 @@ export class PhoneAuthService {
       phone,
       expires_in: OTP_TTL_SECONDS,
       resend_in: RESEND_COOLDOWN_SECONDS,
+      // How many boxes the app shows; it checks the code once they are full.
+      code_length: code.length,
     };
     // On the owner's own machine, with no SMS gateway configured, hand the
     // code back so the flow can be tested. Never on a server.
@@ -186,7 +208,10 @@ export class PhoneAuthService {
 
     const now = new Date();
     const verifiedSince = new Date(now.getTime() - REGISTER_WINDOW_SECONDS * 1000);
-    const [firstName, ...rest] = dto.name.split(/\s+/).filter(Boolean);
+    // App 1.0.2 sends one full name; newer apps send first and last name.
+    const [first, ...rest] = (dto.name ?? '').split(/\s+/).filter(Boolean);
+    const firstName = dto.firstName ?? first;
+    const lastName = dto.firstName !== undefined ? dto.lastName : rest.join(' ');
     const password = await bcrypt.hash(dto.password, 12);
 
     let user;
@@ -204,7 +229,7 @@ export class PhoneAuthService {
             phone,
             password,
             firstName: firstName.slice(0, 100),
-            lastName: rest.length ? rest.join(' ').slice(0, 100) : null,
+            lastName: lastName ? lastName.slice(0, 100) : null,
             gender: dto.gender === 'female' ? Gender.FEMALE : Gender.MALE,
             age: dto.age,
             language: dto.language ?? 'en',
@@ -253,7 +278,7 @@ export class PhoneAuthService {
       'resend_too_soon',
       `Please wait ${retryAfter} seconds before requesting a new code.`,
       HttpStatus.TOO_MANY_REQUESTS,
-      { retry_after: retryAfter },
+      { retry_after: retryAfter, code_length: this.testCode()?.length ?? OTP_LENGTH },
     );
   }
 
@@ -272,6 +297,12 @@ export class PhoneAuthService {
 
   private isUniqueViolation(e: unknown): boolean {
     return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+  }
+
+  /** OTP_TEST_CODE when it is 4 to 6 digits (e.g. 0000), else null. */
+  private testCode(): string | null {
+    const value = (this.config.get<string>('OTP_TEST_CODE') ?? '').trim();
+    return /^\d{4,6}$/.test(value) ? value : null;
   }
 
   /**
