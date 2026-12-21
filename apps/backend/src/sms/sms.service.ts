@@ -9,7 +9,10 @@ export type OtpLanguage = 'en' | 'ar' | 'ckb';
  * request as the ZanistClass app:
  *
  *   POST {STANDINGTECH_BASE}/otp/send   (Bearer STANDINGTECH_API_KEY)
- *   { recipient, sender_id, channel, message, fallback?, lang }
+ *   { recipient, sender_id, channel, message, fallback, lang }
+ *
+ * The gateway rejects a request without `fallback` (400, "use only sms,
+ * telegram, none"), so it is always sent: 'none' unless a fallback is wanted.
  *
  * OTP_CHANNEL picks the channel: 'sms' (default), 'whatsapp', or
  * 'whatsapp_then_sms' (WhatsApp first, the gateway falls back to SMS).
@@ -43,10 +46,10 @@ export class SmsService {
 
     const [primary, fallback] =
       channel === 'whatsapp'
-        ? ['whatsapp', null]
+        ? ['whatsapp', 'none']
         : channel === 'whatsapp_then_sms'
           ? ['whatsapp', 'sms']
-          : ['sms', null];
+          : ['sms', 'none'];
 
     const base = (this.config.get<string>('STANDINGTECH_BASE') || 'https://gateway.standingtech.com/api/v5').replace(/\/+$/, '');
     const payload: Record<string, string> = {
@@ -54,9 +57,9 @@ export class SmsService {
       sender_id: this.config.get<string>('STANDINGTECH_SENDER_ID') || 'AZNE',
       channel: primary,
       message,
+      fallback,
       lang: this.config.get<string>('OTP_LANG') || 'en',
     };
-    if (fallback) payload.fallback = fallback;
 
     try {
       const res = await fetch(`${base}/otp/send`, {
