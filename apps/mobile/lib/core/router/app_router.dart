@@ -52,10 +52,10 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
       });
     });
 
-    // When a trade is closed, refresh positions, dashboard, and profile
+    // When a trade is closed, refresh dashboard and profile. The positions page
+    // reloads itself: building it anew would throw the user out of the history.
     _tradeClosedSub = _wsClient.on('trade:closed').listen((_) {
       setState(() {
-        _positionsRefresh++;
         _dashboardRefresh++;
         _profileRefresh++;
       });

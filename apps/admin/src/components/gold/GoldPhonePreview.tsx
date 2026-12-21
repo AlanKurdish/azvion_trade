@@ -5,6 +5,7 @@ import {
   GOLD_LANGS, formatPrice, karatOf, nameIn, visibleGroups,
   type GoldAdminView, type GoldGroup, type GoldItem, type GoldLang,
 } from '../../lib/gold';
+import LiveDot from '../price/LiveDot';
 
 const LANG_LABELS: Record<GoldLang, string> = { en: 'EN', ar: 'AR', ckb: 'KU' };
 
@@ -30,8 +31,8 @@ function GoldArt({ group }: { group: GoldGroup }) {
 }
 
 /** The picture fills the card; the names and the price sit on a dark fade at the bottom. */
-function Card({ item, group, lang, currency, unitLabel }: {
-  item: GoldItem; group: GoldGroup; lang: GoldLang; currency: string; unitLabel: string;
+function Card({ item, group, lang, unitLabel }: {
+  item: GoldItem; group: GoldGroup; lang: GoldLang; unitLabel: string;
 }) {
   return (
     <div className="relative aspect-[3/4] rounded-xl border border-[#334155] bg-[#0e0f12] overflow-hidden">
@@ -48,8 +49,9 @@ function Card({ item, group, lang, currency, unitLabel }: {
         <p className="text-[8.5px] font-semibold text-[#F2CF5B]/90 truncate">{nameIn(group, lang)}</p>
         <p className="text-[11px] font-bold text-white leading-tight line-clamp-2">{nameIn(item, lang)}</p>
         <p dir="ltr" className="mt-1 tabular-nums truncate text-start">
+          {item.isLive && <LiveDot className="me-1.5" />}
           <span className="text-[13px] font-extrabold text-[#F2CF5B]">{formatPrice(item.price)}</span>
-          <span className="text-[8.5px] font-semibold text-white/70"> {currency}</span>
+          <span className="text-[8.5px] font-semibold text-white/70"> {item.currency}</span>
         </p>
       </div>
     </div>
@@ -148,7 +150,7 @@ export default function GoldPhonePreview({ data }: { data: GoldAdminView }) {
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {g.items.map((item) => (
-                    <Card key={item.id} item={item} group={g} lang={lang} currency={data.currency} unitLabel={unitLabel} />
+                    <Card key={item.id} item={item} group={g} lang={lang} unitLabel={unitLabel} />
                   ))}
                 </div>
               </section>

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MetatraderService } from '../metatrader/metatrader.service';
 import { CreateSymbolDto } from './dto/create-symbol.dto';
 import { UpdateSymbolDto } from './dto/update-symbol.dto';
+import { parseFormula, tidyFormula } from '../common/price-formula';
 
 @Injectable()
 export class SymbolsService {
@@ -11,8 +12,23 @@ export class SymbolsService {
     private mtService: MetatraderService,
   ) {}
 
+  /**
+   * The formula to store, after saying what is wrong with it before it can price anything. Only
+   * for a new or changed one: symbols saved before this check keep working, and can still be edited.
+   */
+  private checkedFormula(formula: string | null | undefined) {
+    if (!formula) return formula;
+    try {
+      parseFormula(formula);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+    return tidyFormula(formula);
+  }
+
   async create(dto: CreateSymbolDto) {
-    const symbol = await this.prisma.symbol.create({ data: dto });
+    const formula = this.checkedFormula(dto.formula);
+    const symbol = await this.prisma.symbol.create({ data: { ...dto, formula } });
     // Re-subscribe so new symbol gets price streaming + refresh formula cache
     await this.mtService.subscribeToTradableSymbols();
     await this.mtService.refreshFormulaCache();
@@ -42,8 +58,11 @@ export class SymbolsService {
   }
 
   async update(id: string, dto: UpdateSymbolDto) {
-    await this.findOne(id);
-    const symbol = await this.prisma.symbol.update({ where: { id }, data: dto });
+    const before = await this.findOne(id);
+    const data = { ...dto };
+    if (dto.formula?.trim() !== before.formula?.trim())
+      data.formula = this.checkedFormula(dto.formula);
+    const symbol = await this.prisma.symbol.update({ where: { id }, data });
     // Re-subscribe in case isTradable changed + refresh formula cache
     await this.mtService.subscribeToTradableSymbols();
     await this.mtService.refreshFormulaCache();

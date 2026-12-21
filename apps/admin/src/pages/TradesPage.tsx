@@ -1,7 +1,7 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { io, Socket } from 'socket.io-client';
 import api from '../lib/api';
+import { openAdminSocket } from '../lib/adminSocket';
 import { RefreshCw, TrendingUp, TrendingDown, X, Activity, Wifi, WifiOff, Plus, XCircle } from 'lucide-react';
 import Mt5BalanceWidget from '../components/Mt5BalanceWidget';
 
@@ -41,7 +41,6 @@ export default function TradesPage() {
   const [mtPositions, setMtPositions] = useState<any[]>([]);
   const [livePrices, setLivePrices] = useState<Record<string, LivePrice>>({});
   const [wsConnected, setWsConnected] = useState(false);
-  const socketRef = useRef<Socket | null>(null);
   const [activeTab, setActiveTab] = useState<'symbols' | 'openTrades' | 'mtPositions'>('symbols');
 
   // Open trades state
@@ -85,47 +84,27 @@ export default function TradesPage() {
   }, []);
 
   // Socket.IO connection
-  useEffect(() => {
-    const token = localStorage.getItem('admin_token');
-    if (!token) return;
-
-    const socket = io('/ws', {
-      auth: { token },
-      transports: ['websocket'],
-    });
-    socketRef.current = socket;
-
-    socket.on('connect', () => setWsConnected(true));
-    socket.on('disconnect', () => setWsConnected(false));
-    socket.on('authenticated', (data: { success: boolean }) => {
-      if (!data.success) socket.disconnect();
-    });
-
-    socket.on('admin:prices', (prices: LivePrice[]) => {
+  useEffect(() => openAdminSocket({
+    connect: () => setWsConnected(true),
+    disconnect: () => setWsConnected(false),
+    'admin:prices': (prices: LivePrice[]) => {
       setLivePrices((prev) => {
         const next = { ...prev };
         for (const p of prices) next[p.symbol] = p;
         return next;
       });
-    });
-
-    socket.on('admin:mt:positions', (positions: any[]) => {
-      setMtPositions(positions);
-    });
-
-    socket.on('admin:trade:pnl', (pnlData: any) => {
+    },
+    'admin:mt:positions': (positions: any[]) => setMtPositions(positions),
+    'admin:trade:pnl': (pnlData: any) => {
       setLivePnl((prev) => ({ ...prev, [pnlData.tradeId]: pnlData }));
-    });
-
-    socket.on('admin:trade:opened', () => { loadOpenTrades(); loadUsers(); });
-    socket.on('admin:trade:closed', (trade: any) => {
+    },
+    'admin:trade:opened': () => { loadOpenTrades(); loadUsers(); },
+    'admin:trade:closed': (trade: any) => {
       setLivePnl((prev) => { const n = { ...prev }; delete n[trade.id]; return n; });
       loadOpenTrades();
       loadUsers();
-    });
-
-    return () => { socket.disconnect(); socketRef.current = null; };
-  }, [loadOpenTrades]);
+    },
+  }), [loadOpenTrades]);
 
   useEffect(() => { loadSymbols(); loadMtPositions(); loadOpenTrades(); }, []);
 

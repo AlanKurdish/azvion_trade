@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { io, Socket } from 'socket.io-client';
 import api from '../lib/api';
+import { openAdminSocket } from '../lib/adminSocket';
 import { TrendingUp, TrendingDown, RefreshCw, Search, XCircle, X, Calendar } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
@@ -59,21 +59,12 @@ export default function TradeHistoryPage() {
   }, [page, statusFilter, userFilter, fromDate, toDate]);
 
   // Socket.IO for live P&L + trade events
-  useEffect(() => {
-    const token = localStorage.getItem('admin_token');
-    if (!token) return;
-
-    const socket: Socket = io('/ws', {
-      auth: { token },
-      transports: ['websocket'],
-    });
-
-    socket.on('admin:trade:pnl', (pnlData: any) => {
+  useEffect(() => openAdminSocket({
+    'admin:trade:pnl': (pnlData: any) => {
       setLivePnl((prev) => ({ ...prev, [pnlData.tradeId]: pnlData }));
-    });
-
-    socket.on('admin:trade:opened', () => { loadTrades(); loadUsers(); });
-    socket.on('admin:trade:closed', (trade: any) => {
+    },
+    'admin:trade:opened': () => { loadTrades(); loadUsers(); },
+    'admin:trade:closed': (trade: any) => {
       setLivePnl((prev) => {
         const next = { ...prev };
         delete next[trade.id];
@@ -81,10 +72,8 @@ export default function TradeHistoryPage() {
       });
       loadTrades();
       loadUsers();
-    });
-
-    return () => { socket.disconnect(); };
-  }, [loadTrades]);
+    },
+  }), [loadTrades]);
 
   useEffect(() => { loadUsers(); }, []);
   useEffect(() => { loadTrades(); }, [page, statusFilter, userFilter, fromDate, toDate]);

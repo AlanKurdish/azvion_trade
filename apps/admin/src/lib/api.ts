@@ -13,23 +13,35 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+let renewing: Promise<boolean> | null = null;
+
+/** Gets a new login token with the saved refresh token. Calls made at the same time share one request. */
+export function renewLogin(): Promise<boolean> {
+  renewing ??= (async () => {
+    const refreshToken = localStorage.getItem('admin_refresh_token');
+    if (!refreshToken) return false;
+    try {
+      const { data } = await axios.post('/api/auth/refresh', { refreshToken });
+      localStorage.setItem('admin_token', data.accessToken);
+      localStorage.setItem('admin_refresh_token', data.refreshToken);
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => { renewing = null; });
+  return renewing;
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    if (error.response?.status === 401) {
-      const refreshToken = localStorage.getItem('admin_refresh_token');
-      if (refreshToken) {
-        try {
-          const { data } = await axios.post('/api/auth/refresh', { refreshToken });
-          localStorage.setItem('admin_token', data.accessToken);
-          localStorage.setItem('admin_refresh_token', data.refreshToken);
-          error.config.headers.Authorization = `Bearer ${data.accessToken}`;
-          return axios(error.config);
-        } catch {
-          localStorage.clear();
-          window.location.href = '/';
-        }
+    if (error.response?.status === 401 && localStorage.getItem('admin_refresh_token')) {
+      if (await renewLogin()) {
+        error.config.headers.Authorization = `Bearer ${localStorage.getItem('admin_token')}`;
+        return axios(error.config);
       }
+      localStorage.clear();
+      window.location.href = '/';
     }
     return Promise.reject(error);
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -105,6 +106,35 @@ class FakeGold implements GoldPricesDatasource {
           },
         ],
       });
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// One item that follows the market and one with a fixed price.
+class LiveGold implements GoldPricesDatasource {
+  int loads = 0;
+  Map<String, dynamic> ring = {'price': 2000, 'isLive': true};
+
+  @override
+  Future<GoldPricesData> load() async {
+    loads++;
+    return GoldPricesData.fromJson({
+      'currency': 'USD',
+      'updatedAt': DateTime.now().toIso8601String(),
+      'groups': [
+        {
+          'id': 'g1',
+          'nameEn': 'Rings',
+          'unit': 'PIECE',
+          'items': [
+            {'id': 'ring', 'nameEn': 'Ring', ...ring},
+            {'id': 'fixed', 'nameEn': 'Bracelet', 'price': 500, 'isLive': false},
+          ],
+        },
+      ],
+    });
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -475,6 +505,148 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('goldTab_g2')), matching: find.text('Coins')), findsOneWidget); // no Arabic name
       expect(find.text('الكل'), findsOneWidget);
       expect(find.textContaining('سعران', findRichText: true), findsOneWidget); // the dual, not "2 أسعار"
+    });
+
+    group('live prices', () {
+      late Map<String, StreamController<dynamic>> server;
+      setUp(() => server = {for (final name in ['gold:updated', 'gold:prices', 'connected']) name: StreamController.broadcast()});
+
+      Future<LiveGold> open(WidgetTester tester, {Locale locale = const Locale('en')}) async {
+        final gold = LiveGold();
+        await pumpPage(tester, GoldPricesPage(datasource: gold, events: (name) => server[name]!.stream), locale: locale);
+        return gold;
+      }
+
+      Future<void> tick(WidgetTester tester, Object? event) async {
+        server['gold:prices']!.add(event);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      Map<String, dynamic> prices(Map<String, num> p) => {
+            'at': '2026-12-21T10:00:00.000Z',
+            'prices': [for (final e in p.entries) {'id': e.key, 'price': e.value}],
+          };
+      Finder text(String s) => find.text(s, findRichText: true);
+      Finder live(String id) => find.byKey(ValueKey('goldLive_$id'));
+
+      testWidgets('move on the card and in the open sheet without a reload', (tester) async {
+        final gold = await open(tester);
+        expect(inCard('ring', text('2,000 USD')), findsOneWidget);
+        expect(inCard('ring', live('ring')), findsOneWidget);
+        expect(live('fixed'), findsNothing);
+        expect(find.text('Live prices'), findsOneWidget);
+
+        await tick(tester, prices({'ring': 2010.55, 'gone': 5}));
+        expect(inCard('ring', text('2,010.55 USD')), findsOneWidget);
+        expect(inCard('fixed', text('500 USD')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('goldCard_ring')));
+        await tester.pumpAndSettle();
+        final sheet = find.byKey(const ValueKey('goldSheet'));
+        expect(find.descendant(of: sheet, matching: text('2,010.55 USD')), findsOneWidget);
+        await tick(tester, prices({'ring': 2011}));
+        expect(find.descendant(of: sheet, matching: text('2,011 USD')), findsOneWidget);
+        expect(find.text('Live price: it moves with the market'), findsOneWidget);
+        expect(gold.loads, 1);
+      });
+
+      testWidgets('keep the last price but stop saying live when the server goes quiet', (tester) async {
+        await open(tester);
+        await tick(tester, prices({'ring': 2010}));
+        await tester.pump(const Duration(seconds: 20));
+        await tick(tester, prices({'ring': 2010})); // repeated: still live
+        await tester.pump(const Duration(seconds: 20));
+        expect(live('ring'), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 6));
+        expect(live('ring'), findsNothing);
+        expect(find.text('Live prices'), findsNothing);
+        expect(find.textContaining('Updated'), findsOneWidget);
+        expect(inCard('ring', text('2,010 USD')), findsOneWidget);
+
+        await tick(tester, prices({'ring': 2020}));
+        expect(live('ring'), findsOneWidget);
+      });
+
+      testWidgets('an item the admin makes fixed drops its live price', (tester) async {
+        final gold = await open(tester);
+        await tick(tester, prices({'ring': 2010}));
+        gold.ring = {'price': 1999, 'isLive': false};
+        server['gold:updated']!.add(null);
+        await tester.pumpAndSettle();
+        expect(inCard('ring', text('1,999 USD')), findsOneWidget);
+        expect(live('ring'), findsNothing);
+        expect(gold.loads, 2);
+      });
+
+      testWidgets('each product shows its own currency, also in the open sheet', (tester) async {
+        final gold = await open(tester);
+        gold.ring = {'price': 5250000, 'isLive': true, 'currency': 'IQD'};
+        server['gold:updated']!.add(null);
+        await tester.pumpAndSettle();
+        expect(inCard('ring', text('5,250,000 IQD')), findsOneWidget);
+        expect(inCard('fixed', text('500 USD')), findsOneWidget); // none of its own: the page's
+
+        // Opened from the other product: each row keeps its own currency.
+        await tester.tap(find.byKey(const ValueKey('goldCard_fixed')));
+        await tester.pumpAndSettle();
+        Finder inSheet(Finder f) => find.descendant(of: find.byKey(const ValueKey('goldSheet')), matching: f);
+        expect(inSheet(text('500 USD')), findsOneWidget);
+        expect(inSheet(text('5,250,000 IQD')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('goldMore_ring')));
+        await tester.pumpAndSettle();
+        expect(inSheet(text('5,250,000 IQD')), findsOneWidget);
+        expect(inSheet(text('500 USD')), findsOneWidget);
+
+        // The admin changes it while the sheet is open.
+        gold.ring = {'price': 4000, 'isLive': true, 'currency': 'USD'};
+        server['gold:updated']!.add(null);
+        await tester.pumpAndSettle();
+        expect(inSheet(text('4,000 USD')), findsOneWidget);
+        await tick(tester, prices({'ring': 4001}));
+        expect(inSheet(text('4,001 USD')), findsOneWidget);
+      });
+
+      testWidgets('load again when the connection comes back', (tester) async {
+        final gold = await open(tester);
+        gold.ring = {'price': 3000000, 'isLive': true, 'currency': 'IQD'};
+        server['connected']!.add(null);
+        await tester.pumpAndSettle();
+        expect(inCard('ring', text('3,000,000 IQD')), findsOneWidget);
+      });
+
+      testWidgets('load again when the app comes back', (tester) async {
+        final gold = await open(tester);
+        for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+          tester.binding.handleAppLifecycleStateChanged(s);
+        }
+        gold.ring = {'price': 2100, 'isLive': true};
+        for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+          tester.binding.handleAppLifecycleStateChanged(s);
+        }
+        await tester.pumpAndSettle();
+        expect(inCard('ring', text('2,100 USD')), findsOneWidget);
+      });
+
+      testWidgets('ignore events that make no sense', (tester) async {
+        await open(tester);
+        for (final bad in [null, 'x', 5, <String, dynamic>{}, {'prices': 'x'}, {'prices': [null, 5, {'id': 'ring', 'price': 'x'}]}]) {
+          await tick(tester, bad);
+        }
+        expect(tester.takeException(), isNull);
+        expect(inCard('ring', text('2,000 USD')), findsOneWidget);
+      });
+
+      testWidgets('fit in Arabic with large text', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester, locale: const Locale('ar'));
+        await tick(tester, prices({'ring': 123456789.55}));
+        expect(tester.takeException(), isNull);
+        expect(find.text('أسعار مباشرة'), findsOneWidget);
+        expect(inCard('ring', text('123,456,789.55 USD')), findsOneWidget);
+      });
     });
 
     testWidgets('render in the light theme too', (tester) async {

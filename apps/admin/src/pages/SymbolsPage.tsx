@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../lib/api';
+import { apiErrorMessage } from '../lib/apiError';
+import { formatPrice, pricingProblem } from '../lib/gold';
+import { useLiveQuotes } from '../lib/liveQuotes';
+import { FormulaError, METAL_PAIRS, parseFormula, type MetalPair, type Quote } from '../lib/priceFormula';
+import FormulaEditor from '../components/price/FormulaEditor';
+import LiveDot from '../components/price/LiveDot';
 import { Plus, Pencil, Download, Search, Trash2 } from 'lucide-react';
 
 interface MtSymbol {
@@ -9,17 +15,44 @@ interface MtSymbol {
   digits: number;
 }
 
+const emptyForm = {
+  name: '', displayName: '', mtSymbol: '',
+  lotSize: '', amount: '', amountLabel: '', formula: '', commission: '',
+  commissionUser: '', commissionShop: '', isTradable: false,
+  isReadOnly: false, categoryId: '',
+};
+
+/** What customers see right now: the formula's result, or the ask price without one. Null without a live price. */
+function customerPrice(formula: string | null, quote: Quote | undefined): number | null {
+  if (!quote) return null;
+  if (!formula) return quote.ask;
+  try {
+    return parseFormula(formula).evaluate(quote);
+  } catch {
+    return null;
+  }
+}
+
+function LivePrice({ price }: { price: number | null }) {
+  if (price === null) return null;
+  return (
+    <span className="flex items-center gap-1.5 mt-0.5 text-xs text-gray-300">
+      <LiveDot /> <span dir="ltr" className="tabular-nums">${formatPrice(price)}</span>
+    </span>
+  );
+}
+
 export default function SymbolsPage() {
   const { t } = useTranslation();
   const [symbols, setSymbols] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [form, setForm] = useState({
-    name: '', displayName: '', mtSymbol: '',
-    lotSize: '', amount: '', amountLabel: '', formula: '', commission: '',
-    commissionUser: '', commissionShop: '', isTradable: false,
-    isReadOnly: false, categoryId: '' as string,
-  });
+  /** The form was filled from MetaTrader's list, so its symbol is not typed. */
+  const [imported, setImported] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const quotes = useLiveQuotes();
   const [categories, setCategories] = useState<Array<{ id: string; nameEn: string; nameAr: string; nameCkb: string }>>([]);
 
   // MT symbols picker
@@ -81,11 +114,28 @@ export default function SymbolsPage() {
     });
     setShowMtPicker(false);
     setEditing(null);
+    setImported(true);
+    setFormError('');
     setShowForm(true);
   };
 
+  /** The broker's own name for gold or silver, e.g. XAUUSD.ecn. */
+  const brokerSymbol = (pair: MetalPair): string =>
+    quotes.metals[pair]?.symbol ?? symbols.find((s) => s.mtSymbol.startsWith(pair))?.mtSymbol ?? pair;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+    const formula = form.formula.trim();
+    // A formula saved before formulas were checked is left alone until someone changes it.
+    if (formula && formula !== (editing?.formula ?? '').trim()) {
+      try {
+        parseFormula(formula);
+      } catch (err) {
+        if (!(err instanceof FormulaError)) throw err;
+        return setFormError(pricingProblem(t, err.problem, err.near));
+      }
+    }
     const payload: any = {
       ...form,
       lotSize: parseFloat(form.lotSize),
@@ -96,22 +146,32 @@ export default function SymbolsPage() {
       categoryId: form.categoryId || null,
     };
     if (!payload.amountLabel) delete payload.amountLabel;
-    if (!payload.formula) delete payload.formula;
+    // An emptied formula goes away: back to the market price.
+    payload.formula = formula || null;
 
-    if (editing) {
-      const { mtSymbol: _, ...updatePayload } = payload;
-      await api.patch(`/symbols/${editing.id}`, updatePayload);
-    } else {
-      await api.post('/symbols', payload);
+    setSaving(true);
+    try {
+      if (editing) {
+        const { mtSymbol: _, ...updatePayload } = payload;
+        await api.patch(`/symbols/${editing.id}`, updatePayload);
+      } else {
+        await api.post('/symbols', payload);
+      }
+    } catch (err) {
+      return setFormError(apiErrorMessage(err, t('symbols.saveFailed')));
+    } finally {
+      setSaving(false);
     }
     setShowForm(false);
     setEditing(null);
-    setForm({ name: '', displayName: '', mtSymbol: '', lotSize: '', amount: '', amountLabel: '', formula: '', commission: '', commissionUser: '', commissionShop: '', isTradable: false, isReadOnly: false, categoryId: '' });
+    setForm(emptyForm);
     loadSymbols();
   };
 
   const startEdit = (sym: any) => {
     setEditing(sym);
+    setImported(false);
+    setFormError('');
     setForm({
       name: sym.name, displayName: sym.displayName, mtSymbol: sym.mtSymbol,
       lotSize: String(sym.lotSize), amount: String(sym.amount), amountLabel: sym.amountLabel || '',
@@ -156,7 +216,7 @@ export default function SymbolsPage() {
           <button onClick={openAddFromMt} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700">
             <Download size={18} /> {t('symbols.importMt5')}
           </button>
-          <button onClick={() => { setEditing(null); setForm({ name: '', displayName: '', mtSymbol: '', lotSize: '', amount: '', amountLabel: '', formula: '', commission: '', commissionUser: '', commissionShop: '', isTradable: false, isReadOnly: false, categoryId: '' }); setShowForm(true); }} className="flex items-center gap-2 px-4 py-2 bg-[#D4AF37] text-black rounded-lg font-semibold">
+          <button onClick={() => { setEditing(null); setImported(false); setFormError(''); setForm(emptyForm); setShowForm(true); }} className="flex items-center gap-2 px-4 py-2 bg-[#D4AF37] text-black rounded-lg font-semibold">
             <Plus size={18} /> {t('symbols.addManual')}
           </button>
         </div>
@@ -186,7 +246,10 @@ export default function SymbolsPage() {
                 <td className="px-6 py-3 text-gray-400">{sym.mtSymbol}</td>
                 <td className="px-6 py-3">{sym.lotSize}</td>
                 <td className="px-6 py-3">{sym.amount}{sym.amountLabel && <span className="text-gray-400 text-xs ms-1">({sym.amountLabel})</span>}</td>
-                <td className="px-6 py-3 text-gray-400 text-sm font-mono">{sym.formula || '—'}</td>
+                <td className="px-6 py-3 text-gray-400 text-sm">
+                  <span dir="ltr" className="font-mono">{sym.formula || '—'}</span>
+                  <LivePrice price={customerPrice(sym.formula, quotes.bySymbol[sym.mtSymbol])} />
+                </td>
                 <td className="px-6 py-3 text-blue-400">${Number(sym.commissionUser ?? sym.commission ?? 0).toFixed(2)}</td>
                 <td className="px-6 py-3 text-purple-400">${Number(sym.commissionShop ?? sym.commission ?? 0).toFixed(2)}</td>
                 <td className="px-6 py-3 text-gray-400 text-sm">
@@ -302,21 +365,56 @@ export default function SymbolsPage() {
       {/* Add/Edit Symbol Form Modal */}
       {showForm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155] w-full max-w-lg">
+          <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155] w-full max-w-lg max-h-[95vh] overflow-y-auto">
             <h3 className="text-xl font-bold mb-4">{editing ? t('symbols.editTitle') : t('symbols.configureTitle')}</h3>
-            {!editing && form.mtSymbol && (
+            {formError && (
+              <div className="mb-4 p-3 bg-red-500/20 border border-red-500/30 rounded-lg text-red-400 text-sm">{formError}</div>
+            )}
+            {imported && (
               <div className="mb-4 p-3 bg-blue-500/10 border border-blue-500/30 rounded-lg text-blue-400 text-sm">
                 {t('symbols.importedInfo', { symbol: form.mtSymbol })}
               </div>
             )}
             <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-3">
+              {!editing && !imported && (
+                <div className="col-span-2">
+                  <p className="text-xs text-gray-400 mb-1">{t('priceFormula.follows')}</p>
+                  <div className="flex items-center gap-2">
+                    {METAL_PAIRS.map((pair) => (
+                      <button
+                        key={pair}
+                        type="button"
+                        aria-pressed={form.mtSymbol.startsWith(pair)}
+                        onClick={() => setForm({ ...form, mtSymbol: brokerSymbol(pair) })}
+                        className={`px-4 py-1.5 rounded-lg border text-sm font-semibold ${
+                          form.mtSymbol.startsWith(pair)
+                            ? 'bg-[#D4AF37] border-[#D4AF37] text-black'
+                            : 'border-[#334155] text-gray-300 hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        {t(`priceFormula.metals.${pair}`)}
+                      </button>
+                    ))}
+                    <span className="text-xs text-gray-500">{t('symbols.followsHelp')}</span>
+                  </div>
+                </div>
+              )}
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={t('symbols.namePlaceholder')} className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white" required />
               <input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} placeholder={t('symbols.displayNamePlaceholder')} className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white" required />
-              <input value={form.mtSymbol} onChange={(e) => setForm({ ...form, mtSymbol: e.target.value })} placeholder={t('symbols.mtSymbolPlaceholder')} className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white read-only:opacity-60" readOnly={!!editing || (!!form.mtSymbol && !editing)} required />
+              <input value={form.mtSymbol} onChange={(e) => setForm({ ...form, mtSymbol: e.target.value })} placeholder={t('symbols.mtSymbolPlaceholder')} className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white read-only:opacity-60" readOnly={!!editing || imported} required />
               <input value={form.lotSize} onChange={(e) => setForm({ ...form, lotSize: e.target.value })} placeholder={t('symbols.lotSizePlaceholder')} type="number" step="0.01" className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white" required />
               <input value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder={t('symbols.amountPlaceholder')} type="number" className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white" required />
               <input value={form.amountLabel} onChange={(e) => setForm({ ...form, amountLabel: e.target.value })} placeholder={t('symbols.amountLabelPlaceholder')} className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white" />
-              <input value={form.formula} onChange={(e) => setForm({ ...form, formula: e.target.value })} placeholder={t('symbols.formulaPlaceholder')} className="col-span-2 px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white font-mono" />
+              <div className="col-span-2">
+                <p className="text-xs text-gray-400 mb-1">{t('symbols.formula')}</p>
+                <FormulaEditor
+                  value={form.formula}
+                  onChange={(value) => setForm((prev) => ({ ...prev, formula: value }))}
+                  quote={quotes.bySymbol[form.mtSymbol] ?? null}
+                  currency="$"
+                  optional={{ emptyHint: t('symbols.emptyFormula') }}
+                />
+              </div>
               <div className="col-span-2 grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-blue-400 mb-1">{t('symbols.userCommLabel')}</label>
@@ -349,7 +447,7 @@ export default function SymbolsPage() {
               </label>
               <div className="col-span-2 flex gap-3 pt-2">
                 <button type="button" onClick={() => { setShowForm(false); setEditing(null); }} className="flex-1 py-2.5 border border-[#334155] rounded-lg">{t('symbols.cancel')}</button>
-                <button type="submit" className="flex-1 py-2.5 bg-[#D4AF37] text-black rounded-lg font-semibold">{editing ? t('symbols.update') : t('symbols.create')}</button>
+                <button type="submit" disabled={saving} className="flex-1 py-2.5 bg-[#D4AF37] text-black rounded-lg font-semibold disabled:opacity-50">{editing ? t('symbols.update') : t('symbols.create')}</button>
               </div>
             </form>
           </div>

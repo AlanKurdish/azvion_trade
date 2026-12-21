@@ -132,3 +132,128 @@ describe('TradesService.openTrade', () => {
     expect(balance.toNumber()).toBe(-1000);
   });
 });
+
+describe('TradesService close prices', () => {
+  const GRAM = 'ask/31.1035';
+  let trade: any;
+  let mt: { getPrice: jest.Mock; closePosition: jest.Mock };
+  let service: TradesService;
+
+  beforeEach(() => {
+    // One gram of gold, bought with a $25 fee while an ounce was 4700.00 / 4700.50.
+    trade = {
+      id: 't1', userId: 'u', symbolId: 's', status: 'OPEN', mtOrderId: '777',
+      openPrice: D('4700.5'), openBid: D(4700), openAsk: D('4700.5'),
+      customerPrice: D('176.13'), commission: D(25), openDebit: D('176.13'),
+      closePrice: null, customerClosePrice: null, profitLoss: null,
+      symbol: { displayName: 'Gold / g', mtSymbol: 'XAUUSD', name: 'GOLDG', formula: GRAM },
+    };
+    mt = {
+      getPrice: jest.fn().mockResolvedValue({ bid: 4710, ask: 4710.5 }),
+      closePosition: jest.fn().mockResolvedValue({ closePrice: 4710, profit: 0.31 }),
+    };
+    const prisma: any = {
+      trade: {
+        findUnique: async () => trade,
+        findMany: async () => [trade],
+        count: async () => 1,
+        update: async ({ data }: any) => Object.assign(trade, data),
+      },
+      balance: { update: async () => ({}), findUnique: async () => ({ amount: D(0) }) },
+      transaction: { create: async () => ({}) },
+    };
+    prisma.$transaction = (run: any) => run(prisma);
+    const ws = { emitToUser: jest.fn(), emitAdminTradeClosed: jest.fn() };
+    service = new TradesService(
+      prisma as PrismaService,
+      mt as unknown as MetatraderService,
+      ws as unknown as WsGateway,
+    );
+  });
+
+  const closers: [string, () => Promise<any>][] = [
+    ['the customer', () => service.closeTrade('u', 't1')],
+    ['the admin', () => service.adminCloseTrade('t1')],
+  ];
+
+  it.each(closers)('keeps the price of the pair when %s closes', async (_who, close) => {
+    await close();
+    expect(Number(trade.closePrice)).toBe(4710);
+    expect(Number(trade.customerClosePrice)).toBeCloseTo(4710.5 / 31.1035, 6);
+  });
+
+  it.each(closers)('works it out from the MT5 close when no price can be read and %s closes', async (_who, close) => {
+    mt.getPrice.mockResolvedValue({ bid: 0, ask: 0 }); // what a failed lookup answers
+    await close();
+    expect(Number(trade.customerClosePrice)).toBeCloseTo(4710.5 / 31.1035, 6);
+  });
+
+  // Formulas saved before they were checked: one is short of an operator but gives a price
+  // (42.05 is read as 42.051000), the other gives none.
+  describe.each([
+    ['ask1000*32.154*1.555', 42.051 * 32.154 * 1.555],
+    ['ask*', null],
+  ])('with the old formula %s', (formula, price) => {
+    beforeEach(() => {
+      trade.symbol.formula = formula;
+      mt.getPrice.mockResolvedValue({ bid: 42, ask: 42.05 });
+      mt.closePosition.mockResolvedValue({ closePrice: 42, profit: 0.31 });
+    });
+
+    it.each(closers)('%s can still close the trade', async (_who, close) => {
+      await close();
+      expect(trade.status).toBe('CLOSED');
+      if (price === null) expect(trade.customerClosePrice ?? null).toBeNull();
+      else expect(Number(trade.customerClosePrice)).toBeCloseTo(price, 0);
+    });
+
+    it('the history still opens', async () => {
+      Object.assign(trade, { status: 'CLOSED', closePrice: D(42) });
+      const { trades } = await service.getTradeHistory('u');
+      expect(trades).toHaveLength(1);
+    });
+  });
+
+  describe('in the history', () => {
+    const shown = async () => {
+      const { trades } = await service.getTradeHistory('u');
+      const price = trades[0].customerClosePrice;
+      return price === null ? null : Number(Number(price).toFixed(2));
+    };
+    beforeEach(() => {
+      trade.status = 'CLOSED';
+      trade.closePrice = D(4710);
+    });
+
+    it('is the stored one when there is one', async () => {
+      trade.customerClosePrice = D('151.40');
+      expect(await shown()).toBe(151.4);
+    });
+
+    it.each([[null], [D(0)]])('is worked out for a trade stored with %s', async (stored) => {
+      trade.customerClosePrice = stored;
+      expect(await shown()).toBe(151.45);
+    });
+
+    it('is worked out for a trade from before the fee was part of the price', async () => {
+      trade.customerPrice = D('151.13');
+      expect(await shown()).toBe(151.45);
+    });
+
+    it('is the MT5 price for a pair without a formula', async () => {
+      trade.symbol.formula = null;
+      trade.customerPrice = D('4725.5');
+      expect(await shown()).toBe(4710.5);
+    });
+
+    it('is left out when the formula was changed after the trade', async () => {
+      trade.symbol.formula = 'ask*32.1507';
+      expect(await shown()).toBeNull();
+    });
+
+    it('does not send the formula along', async () => {
+      const { trades } = await service.getTradeHistory('u');
+      expect(trades[0].symbol).toEqual({ displayName: 'Gold / g', mtSymbol: 'XAUUSD', name: 'GOLDG' });
+    });
+  });
+});

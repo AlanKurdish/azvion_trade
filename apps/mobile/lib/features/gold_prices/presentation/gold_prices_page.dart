@@ -8,6 +8,7 @@ import '../../../core/network/websocket_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../l10n/app_localizations.dart';
+import '../data/gold_price_board.dart';
 import '../data/gold_prices_datasource.dart';
 
 /// "1,250,000" or "85.50": whole prices without decimals.
@@ -46,19 +47,25 @@ String _updatedText(AppLocalizations t, DateTime at) {
   return t.tr('goldUpdatedOn', args: {'date': '${at.year}-${two(at.month)}-${two(at.day)}'});
 }
 
+DateTime? _later(DateTime? a, DateTime? b) => a == null || (b != null && b.isAfter(a)) ? b : a;
+
 /// The admin's picture on top, a bar of group tabs, then every price as a product card.
 class GoldPricesPage extends StatefulWidget {
-  const GoldPricesPage({super.key, this.datasource});
+  const GoldPricesPage({super.key, this.datasource, this.events});
 
   final GoldPricesDatasource? datasource;
+
+  /// The server's events by name; the app's own connection when left out.
+  final Stream<dynamic> Function(String event)? events;
 
   @override
   State<GoldPricesPage> createState() => _GoldPricesPageState();
 }
 
-class _GoldPricesPageState extends State<GoldPricesPage> {
+class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObserver {
   late final GoldPricesDatasource _data = widget.datasource ?? sl<GoldPricesDatasource>();
-  StreamSubscription<dynamic>? _sub;
+  final _board = GoldPriceBoard();
+  final _subs = <StreamSubscription<dynamic>>[];
   GoldPricesData? _page;
   Object? _error;
   bool _loading = true;
@@ -69,15 +76,30 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
-    if (sl.isRegistered<WebSocketClient>()) {
-      _sub = sl<WebSocketClient>().on('gold:updated').listen((_) => _load());
+    final events = widget.events ?? (sl.isRegistered<WebSocketClient>() ? sl<WebSocketClient>().on : null);
+    if (events != null) {
+      _subs.add(events('gold:updated').listen((_) => _load()));
+      _subs.add(events('gold:prices').listen(_board.receive));
+      // Changes made while the connection was down were not heard.
+      _subs.add(events('connected').listen((_) => _load()));
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Changes made while the app was in the background were not heard.
+    if (state == AppLifecycleState.resumed) _load();
+  }
+
+  @override
   void dispose() {
-    _sub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    _board.dispose();
     super.dispose();
   }
 
@@ -85,6 +107,7 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
     try {
       final page = await _data.load();
       if (!mounted) return;
+      _board.load(page);
       setState(() {
         _page = page;
         _error = null;
@@ -158,7 +181,7 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
               backgroundColor: Theme.of(context).brightness == Brightness.dark ? c.surface : const Color(0xFF1C1810),
               foregroundColor: Colors.white,
               iconTheme: const IconThemeData(color: Colors.white),
-              flexibleSpace: _Hero(page: page),
+              flexibleSpace: _Hero(page: page, board: _board),
             ),
             if (page.groups.isEmpty)
               SliverFillRemaining(
@@ -204,10 +227,10 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
                         key: ValueKey('goldCard_${group.items[i].id}'),
                         item: group.items[i],
                         group: group,
-                        currency: page.currency,
+                        board: _board,
                         lang: lang,
                         cacheWidth: cacheWidth,
-                        onTap: () => _showDetail(context, group.items[i], group, page.currency),
+                        onTap: () => _showDetail(context, group.items[i], group),
                       ),
                       childCount: group.items.length,
                     ),
@@ -222,7 +245,7 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
     );
   }
 
-  void _showDetail(BuildContext context, GoldPriceItem item, GoldPriceGroup group, String currency) {
+  void _showDetail(BuildContext context, GoldPriceItem item, GoldPriceGroup group) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -232,10 +255,10 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
       builder: (sheetContext) => _ProductSheet(
         item: item,
         group: group,
-        currency: currency,
+        board: _board,
         onOpen: (other) {
           Navigator.pop(sheetContext);
-          _showDetail(context, other, group, currency);
+          _showDetail(context, other, group);
         },
       ),
     );
@@ -243,9 +266,10 @@ class _GoldPricesPageState extends State<GoldPricesPage> {
 }
 
 class _Hero extends StatelessWidget {
-  const _Hero({required this.page});
+  const _Hero({required this.page, required this.board});
 
   final GoldPricesData page;
+  final GoldPriceBoard board;
 
   @override
   Widget build(BuildContext context) {
@@ -292,34 +316,44 @@ class _Hero extends StatelessWidget {
               ),
             ),
           ),
-          if (page.updatedAt != null)
-            PositionedDirectional(
-              end: 16,
-              bottom: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.schedule_rounded, size: 13, color: Colors.white.withValues(alpha: 0.85)),
-                    const SizedBox(width: 5),
-                    Text(
-                      _updatedText(t, page.updatedAt!),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
+          PositionedDirectional(
+            end: 16,
+            bottom: 16,
+            child: ListenableBuilder(
+              listenable: board,
+              builder: (context, _) {
+                final updatedAt = _later(page.updatedAt, board.heardAt);
+                if (updatedAt == null) return const SizedBox.shrink();
+                return Container(
+                  key: const ValueKey('goldStatus'),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (board.anyLive)
+                        const _LiveDot(size: 7)
+                      else
+                        Icon(Icons.schedule_rounded, size: 13, color: Colors.white.withValues(alpha: 0.85)),
+                      const SizedBox(width: 5),
+                      Text(
+                        board.anyLive ? t.tr('goldLivePrices') : _updatedText(t, updatedAt),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
+                    ],
+                  ),
+                );
+              },
             ),
+          ),
         ],
       ),
     );
@@ -477,7 +511,7 @@ class _ProductCard extends StatelessWidget {
     super.key,
     required this.item,
     required this.group,
-    required this.currency,
+    required this.board,
     required this.lang,
     required this.cacheWidth,
     required this.onTap,
@@ -485,7 +519,7 @@ class _ProductCard extends StatelessWidget {
 
   final GoldPriceItem item;
   final GoldPriceGroup group;
-  final String currency;
+  final GoldPriceBoard board;
   final String lang;
   final int cacheWidth;
   final VoidCallback onTap;
@@ -576,8 +610,8 @@ class _ProductCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 _Price(
-                  price: item.price,
-                  currency: currency,
+                  item: item,
+                  board: board,
                   size: 18,
                   color: _priceGold,
                   currencyColor: Colors.white.withValues(alpha: 0.7),
@@ -596,12 +630,40 @@ class _ProductCard extends StatelessWidget {
   }
 }
 
-/// A price and its currency, left to right in every language, shrunk to fit.
-class _Price extends StatelessWidget {
-  const _Price({required this.price, required this.currency, required this.size, this.color, this.currencyColor});
+/// A green dot beside a price that is following the market right now.
+class _LiveDot extends StatelessWidget {
+  const _LiveDot({required this.size});
 
-  final double price;
-  final String currency;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF2ECC71);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: green,
+        shape: BoxShape.circle,
+        boxShadow: [BoxShadow(color: green.withValues(alpha: 0.55), blurRadius: size * 0.8)],
+      ),
+    );
+  }
+}
+
+/// The newest price of an item and its currency, left to right in every language, shrunk to fit.
+/// It follows the board on its own, so a new price redraws nothing else.
+class _Price extends StatelessWidget {
+  const _Price({
+    required this.item,
+    required this.board,
+    required this.size,
+    this.color,
+    this.currencyColor,
+  });
+
+  final GoldPriceItem item;
+  final GoldPriceBoard board;
   final double size;
   final Color? color;
   final Color? currencyColor;
@@ -609,25 +671,46 @@ class _Price extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.centerStart,
-      child: Text.rich(
-        TextSpan(
+    return ListenableBuilder(
+      listenable: board,
+      builder: (context, _) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          textDirection: TextDirection.ltr,
           children: [
-            TextSpan(
-              text: formatGoldPrice(price),
-              style: TextStyle(fontSize: size, fontWeight: FontWeight.w800, color: color ?? c.goldText),
-            ),
-            TextSpan(
-              text: ' $currency',
-              style: TextStyle(fontSize: size * 0.62, fontWeight: FontWeight.w600, color: currencyColor ?? c.muted),
+            if (board.isLive(item.id)) ...[
+              Semantics(
+                key: ValueKey('goldLive_${item.id}'),
+                label: AppLocalizations.of(context).tr('live'),
+                child: _LiveDot(size: math.max(7, size * 0.3)),
+              ),
+              SizedBox(width: math.max(6, size * 0.28)),
+            ],
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: formatGoldPrice(board.priceOf(item)),
+                    style: TextStyle(fontSize: size, fontWeight: FontWeight.w800, color: color ?? c.goldText),
+                  ),
+                  TextSpan(
+                    text: ' ${board.currencyOf(item)}',
+                    style: TextStyle(
+                      fontSize: size * 0.62,
+                      fontWeight: FontWeight.w600,
+                      color: currencyColor ?? c.muted,
+                    ),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
             ),
           ],
         ),
-        maxLines: 1,
-        textDirection: TextDirection.ltr,
-        style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
       ),
     );
   }
@@ -795,11 +878,16 @@ class _BarClipper extends CustomClipper<Path> {
 
 /// The product page of one price: big picture, the price, and the rest of its group.
 class _ProductSheet extends StatelessWidget {
-  const _ProductSheet({required this.item, required this.group, required this.currency, required this.onOpen});
+  const _ProductSheet({
+    required this.item,
+    required this.group,
+    required this.board,
+    required this.onOpen,
+  });
 
   final GoldPriceItem item;
   final GoldPriceGroup group;
-  final String currency;
+  final GoldPriceBoard board;
   final ValueChanged<GoldPriceItem> onOpen;
 
   @override
@@ -864,22 +952,39 @@ class _ProductSheet extends StatelessWidget {
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.muted),
                   ),
                   const SizedBox(height: 4),
-                  _Price(price: item.price, currency: currency, size: 32),
+                  _Price(item: item, board: board, size: 32),
                   const SizedBox(height: 2),
                   Text(unit, style: TextStyle(fontSize: 12.5, color: c.muted)),
                 ],
               ),
             ),
-            if (item.updatedAt != null) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Icon(Icons.schedule_rounded, size: 15, color: c.muted),
-                  const SizedBox(width: 6),
-                  Text(_updatedText(t, item.updatedAt!), style: TextStyle(fontSize: 12.5, color: c.muted)),
-                ],
-              ),
-            ],
+            ListenableBuilder(
+              listenable: board,
+              builder: (context, _) {
+                final live = board.isLive(item.id);
+                // A price that stopped being live is as old as the last one that arrived.
+                final updatedAt = item.isLive ? _later(item.updatedAt, board.heardAt) : item.updatedAt;
+                if (!live && updatedAt == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(
+                    children: [
+                      if (live)
+                        const SizedBox(width: 15, child: Center(child: _LiveDot(size: 8)))
+                      else
+                        Icon(Icons.schedule_rounded, size: 15, color: c.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          live ? t.tr('goldLiveNote') : _updatedText(t, updatedAt!),
+                          style: TextStyle(fontSize: 12.5, color: c.muted),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
             if (others.isNotEmpty) ...[
               const SizedBox(height: 22),
               Text(
@@ -926,7 +1031,7 @@ class _ProductSheet extends StatelessWidget {
                             // The name takes the free space; the price keeps to the end.
                             ConstrainedBox(
                               constraints: BoxConstraints(maxWidth: media.size.width * 0.42),
-                              child: _Price(price: other.price, currency: currency, size: 15),
+                              child: _Price(item: other, board: board, size: 15),
                             ),
                           ],
                         ),

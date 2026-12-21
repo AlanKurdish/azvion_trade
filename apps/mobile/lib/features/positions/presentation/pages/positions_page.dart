@@ -35,6 +35,18 @@ double _netPnlFor(dynamic trade, Map<String, dynamic>? pnl) {
   return -fee;
 }
 
+/// A price the trade was bought or closed at, as it is stored: "$176.30". "—" when it is not known.
+String _tradePrice(dynamic value) {
+  final price = double.tryParse(value?.toString() ?? '') ?? 0;
+  return price > 0 ? '\$${price.toStringAsFixed(2)}' : '—';
+}
+
+/// "2026-12-20 09:30" on this phone's clock, or null.
+String? _tradeTime(dynamic value) {
+  final time = DateTime.tryParse(value?.toString() ?? '');
+  return time?.toLocal().toString().substring(0, 16);
+}
+
 /// "+$12.50" / "-$3.10"
 String _signedMoney(double v) => '${v >= 0 ? '+' : ''}\$${v.toStringAsFixed(2)}';
 
@@ -232,15 +244,18 @@ class _OpenPositionsTab extends StatelessWidget {
   }
 }
 
-/// Small muted label over a value, one cell of the Open / Current / P&L row.
+/// Small muted label over a value, one cell of the row of prices in a trade card.
 class _Cell extends StatelessWidget {
-  const _Cell({required this.label, required this.value, required this.color, this.align = CrossAxisAlignment.start, this.bold = false});
+  const _Cell({required this.label, required this.value, required this.color, this.align = CrossAxisAlignment.start, this.bold = false, this.note});
 
   final String label;
   final String value;
   final Color color;
   final CrossAxisAlignment align;
   final bool bold;
+
+  /// Small text under the value, e.g. the time.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -263,6 +278,10 @@ class _Cell extends StatelessWidget {
             ),
           ),
         ),
+        if (note != null) ...[
+          const SizedBox(height: 3),
+          Text(note!, textDirection: TextDirection.ltr, style: TextStyle(color: c.muted, fontSize: 11.5)),
+        ],
       ],
     );
   }
@@ -283,8 +302,6 @@ class _TradeCard extends StatelessWidget {
     final mtSymbol = trade['symbol']?['mtSymbol']?.toString() ?? '';
     final symbolId = trade['symbolId']?.toString() ?? '';
     final type = trade['type']?.toString() ?? 'BUY';
-    // Show formula price (customerPrice) as the open price, not MT5 market price
-    final customerPrice = double.tryParse(trade['customerPrice']?.toString() ?? '0') ?? 0;
     final isClosing = state.closingTradeId == tradeId;
 
     // Live P&L from WebSocket — fee-adjusted (real P/L − fee). Starts at −fee
@@ -292,7 +309,7 @@ class _TradeCard extends StatelessWidget {
     final pnl = state.livePnl[tradeId];
     final unrealizedPnl = _netPnlFor(trade, pnl);
 
-    // Live formula price: lookup by symbolId first, then mtSymbol
+    // The pair's own live price; a symbol without a formula has only its MT5 name.
     final livePrice = state.livePrices[symbolId] ?? state.livePrices[mtSymbol];
     final liveFormulaPrice = (livePrice?['formulaPrice'] as num?)?.toDouble();
     final displayCurrentPrice = liveFormulaPrice;
@@ -321,7 +338,8 @@ class _TradeCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            // Row 2: Open Price | Current Price | P&L
+            // Row 2: Bought at | Current | P&L. customerPrice is what the customer paid, on the
+            // pair's own scale; openPrice is the MT5 one.
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
@@ -332,8 +350,8 @@ class _TradeCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _Cell(
-                      label: t.tr('openLabel'),
-                      value: '\$${_formatPrice(customerPrice)}',
+                      label: t.tr('boughtAt'),
+                      value: _tradePrice(trade['customerPrice']),
                       color: c.text,
                     ),
                   ),
@@ -615,9 +633,6 @@ class _HistoryTabState extends State<_HistoryTab> {
                     // (backend bakes the fee into P/L on close).
                     final pnl = double.tryParse(trade['profitLoss']?.toString() ?? '0') ?? 0;
                     final fee = _feeFor(trade);
-                    final customerPrice = double.tryParse(trade['customerPrice']?.toString() ?? '0') ?? 0;
-                    final closePrice = double.tryParse(trade['customerClosePrice']?.toString() ?? '') ??
-                        double.tryParse(trade['closePrice']?.toString() ?? '0') ?? 0;
                     final symbolName = trade['symbol']?['displayName'] ?? 'Unknown';
                     final type = trade['type']?.toString() ?? 'BUY';
                     final isBuy = type == 'BUY';
@@ -660,30 +675,36 @@ class _HistoryTabState extends State<_HistoryTab> {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${t.tr('openLabel')}: \$${_formatPrice(customerPrice)}',
-                                    style: TextStyle(color: c.muted, fontSize: 12.5, fontFeatures: _tabular),
+                            // Both on the pair's own scale. closePrice is the MT5 one, so it never
+                            // stands in for a missing customerClosePrice.
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: c.raised,
+                                borderRadius: BorderRadius.circular(AppRadius.tile),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: _Cell(
+                                      label: t.tr('boughtAt'),
+                                      value: _tradePrice(trade['customerPrice']),
+                                      color: c.text,
+                                      note: _tradeTime(trade['openedAt']),
+                                    ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    '${t.tr('close')}: \$${_formatPrice(closePrice)}',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: c.muted, fontSize: 12.5, fontFeatures: _tabular),
+                                  Expanded(
+                                    child: _Cell(
+                                      label: t.tr('closedAt'),
+                                      value: _tradePrice(trade['customerClosePrice']),
+                                      color: c.text,
+                                      align: CrossAxisAlignment.end,
+                                      note: _tradeTime(trade['closedAt']),
+                                    ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    trade['closedAt'] != null ? DateTime.parse(trade['closedAt']).toLocal().toString().substring(0, 16) : '',
-                                    textAlign: TextAlign.end,
-                                    textDirection: TextDirection.ltr,
-                                    style: TextStyle(color: c.muted, fontSize: 11.5),
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ),

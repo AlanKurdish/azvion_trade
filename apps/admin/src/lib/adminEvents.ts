@@ -5,6 +5,8 @@ import { useEffect } from 'react';
  * about through this in-page bus, so a page never opens a second socket.
  */
 export const WALLET_UPDATED = 'admin:wallet:updated';
+/** The live bid and ask of every streamed symbol, about three times a second (see liveQuotes.ts). */
+export const ADMIN_PRICES = 'admin:prices';
 
 export interface WalletUpdatedDetail {
   id?: string;

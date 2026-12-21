@@ -17,6 +17,16 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { FORMULA_MAX_LENGTH, METAL_PAIRS } from '../../common/price-formula';
+import type { MetalPair } from '../../common/price-formula';
+
+export const PRICE_MODES = ['FIXED', 'FORMULA'] as const;
+export type PriceMode = (typeof PRICE_MODES)[number];
+
+/** What a product's price can be in. */
+export const ITEM_CURRENCIES = ['USD', 'IQD'] as const;
+export type ItemCurrency = (typeof ITEM_CURRENCIES)[number];
+
 export const GOLD_UNITS = ['GRAM', 'MITHQAL', 'OUNCE', 'KG', 'PIECE'] as const;
 
 const trim = ({ value }: { value: unknown }) =>
@@ -79,11 +89,38 @@ export class CreateItemDto {
   @MaxLength(100)
   nameCkb?: string | null;
 
+  /**
+   * FIXED (the default): `price` as typed. FORMULA: `formula` applied to the live quote of
+   * `pair`. The service checks that the item ends up with what its mode needs.
+   */
+  @IsOptional()
+  @IsIn(PRICE_MODES)
+  priceMode?: PriceMode;
+
+  /** The fixed price. A formula item has none of its own. */
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(1_000_000_000)
-  price: number;
+  price?: number;
+
+  @Transform(emptyToNull)
+  @IsOptional()
+  @IsIn(METAL_PAIRS)
+  pair?: MetalPair | null;
+
+  /** Numbers, ask, bid, + - * / and parentheses, e.g. ask*32.154/24*21/200. */
+  @Transform(emptyToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(FORMULA_MAX_LENGTH)
+  formula?: string | null;
+
+  /** What the price, typed or from the formula, is in. Null or missing: the page's currency. */
+  @IsOptional()
+  @IsIn(ITEM_CURRENCIES)
+  currency?: ItemCurrency | null;
 
   /** Product picture from POST /gold-prices/image; empty or null removes it. */
   @Transform(emptyToNull)
@@ -137,7 +174,7 @@ export class GoldPageDto {
   @Matches(/^(|\/uploads\/gold\/[0-9a-f-]{36}\.(jpg|png|webp))$/)
   imageUrl?: string;
 
-  /** Shown after every price, e.g. IQD or $. */
+  /** Shown after the prices of items without a currency of their own, e.g. IQD or $. */
   @IsOptional()
   @Transform(trim)
   @IsString()

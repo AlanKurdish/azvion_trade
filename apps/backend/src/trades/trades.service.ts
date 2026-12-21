@@ -10,6 +10,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MetatraderService } from '../metatrader/metatrader.service';
 import { WsGateway } from '../websocket/websocket.gateway';
 
+/** What is needed of a trade to price it on its pair's own scale. */
+interface PricedTrade {
+  openBid: Prisma.Decimal | null;
+  openAsk: Prisma.Decimal | null;
+  symbol: { formula: string | null };
+}
+
 @Injectable()
 export class TradesService {
   private readonly logger = new Logger(TradesService.name);
@@ -36,6 +43,55 @@ export class TradesService {
     } catch {
       return null;
     }
+  }
+
+  /** What a pair is worth to the customer at these prices, or null when that cannot be told. */
+  private pairPrice(formula: string | null, bid: number, ask: number): number | null {
+    // A failed price lookup answers 0.
+    if (!(bid > 0 && ask > 0)) return null;
+    const price = formula ? this.evaluateFormula(formula, bid, ask) : ask;
+    return price !== null && price > 0 ? price : null;
+  }
+
+  /** The same from the price MT5 closed at (its bid), with the spread the trade was opened at. */
+  private pairPriceAtClose(trade: PricedTrade, closePrice: number): number | null {
+    const spread = Number(trade.openAsk ?? 0) - Number(trade.openBid ?? 0);
+    return this.pairPrice(trade.symbol.formula, closePrice, closePrice + Math.max(spread, 0));
+  }
+
+  /** The price the customer is shown for a trade that MT5 has just closed. */
+  private async customerClosePrice(
+    trade: PricedTrade & { symbol: { mtSymbol: string } },
+    closePrice: number,
+  ): Promise<number | null> {
+    const live = await this.mtService.getPrice(trade.symbol.mtSymbol).catch(() => null);
+    return (
+      (live && this.pairPrice(trade.symbol.formula, live.bid, live.ask)) ??
+      this.pairPriceAtClose(trade, closePrice)
+    );
+  }
+
+  /**
+   * The close price to show for a trade that was stored without one. Only while the pair's
+   * formula still gives the price the trade was bought at: after a change of formula the
+   * result would be on another scale.
+   */
+  private missingClosePrice(
+    trade: PricedTrade & {
+      openPrice: Prisma.Decimal;
+      closePrice: Prisma.Decimal | null;
+      customerPrice: Prisma.Decimal;
+      commission: Prisma.Decimal;
+    },
+  ): number | null {
+    const ask = Number(trade.openAsk ?? trade.openPrice);
+    const opened = this.pairPrice(trade.symbol.formula, Number(trade.openBid ?? ask), ask);
+    if (opened === null) return null;
+    const bought = Number(trade.customerPrice);
+    const near = Math.max(0.01, opened * 0.001);
+    // Older trades were stored without the fee in the price.
+    const same = [opened, opened + Number(trade.commission)].some((p) => Math.abs(p - bought) <= near);
+    return same ? this.pairPriceAtClose(trade, Number(trade.closePrice ?? 0)) : null;
   }
 
   /**
@@ -278,17 +334,7 @@ export class TradesService {
     const profitLoss = mtProfit - commissionPaid;
 
     // Compute formula close price for user display
-    let customerClosePrice: number | null = null;
-    try {
-      const livePriceAtClose = await this.mtService.getPrice(trade.symbol.mtSymbol);
-      if (trade.symbol.formula) {
-        customerClosePrice = this.evaluateFormula(trade.symbol.formula, livePriceAtClose.bid, livePriceAtClose.ask);
-      } else {
-        customerClosePrice = livePriceAtClose.ask;
-      }
-    } catch {
-      // Fallback: no formula close price
-    }
+    const customerClosePrice = await this.customerClosePrice(trade, closePrice);
 
     const updatedTrade = await this.prisma.$transaction(async (tx) => {
       const closed = await tx.trade.update({
@@ -364,12 +410,12 @@ export class TradesService {
         where.closedAt.lte = to;
       }
     }
-    const [trades, total] = await Promise.all([
+    const [closed, total] = await Promise.all([
       this.prisma.trade.findMany({
         where,
         include: {
           symbol: {
-            select: { displayName: true, mtSymbol: true, name: true },
+            select: { displayName: true, mtSymbol: true, name: true, formula: true },
           },
         },
         skip,
@@ -378,6 +424,16 @@ export class TradesService {
       }),
       this.prisma.trade.count({ where }),
     ]);
+    // The app shows customerClosePrice as it is, so never leave the raw MT5 price as the only one.
+    const trades = closed.map((trade) => {
+      const { displayName, mtSymbol, name } = trade.symbol;
+      const stored = Number(trade.customerClosePrice ?? 0) > 0;
+      return {
+        ...trade,
+        symbol: { displayName, mtSymbol, name },
+        customerClosePrice: stored ? trade.customerClosePrice : this.missingClosePrice(trade),
+      };
+    });
     return { trades, total, page, limit };
   }
 
@@ -479,17 +535,7 @@ export class TradesService {
     const profitLoss = mtProfit - commissionPaid;
 
     // Compute formula close price for user display
-    let customerClosePrice: number | null = null;
-    try {
-      const livePriceAtClose = await this.mtService.getPrice(trade.symbol.mtSymbol);
-      if (trade.symbol.formula) {
-        customerClosePrice = this.evaluateFormula(trade.symbol.formula, livePriceAtClose.bid, livePriceAtClose.ask);
-      } else {
-        customerClosePrice = livePriceAtClose.ask;
-      }
-    } catch {
-      // Fallback: no formula close price
-    }
+    const customerClosePrice = await this.customerClosePrice(trade, closePrice);
 
     const updatedTrade = await this.prisma.$transaction(async (tx) => {
       const closed = await tx.trade.update({

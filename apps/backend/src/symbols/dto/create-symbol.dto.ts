@@ -34,7 +34,7 @@ export class CreateSymbolDto {
 
   @IsString()
   @IsOptional()
-  formula?: string;
+  formula?: string | null;
 
   @Type(() => Number)
   @IsNumber()

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { io } from 'socket.io-client';
 import api from '../lib/api';
+import { openAdminSocket } from '../lib/adminSocket';
 import {
   DollarSign, TrendingUp, TrendingDown, Users, Activity,
   ArrowUpCircle, ArrowDownCircle, Wallet, BarChart3, Trophy,
@@ -76,14 +76,10 @@ export default function DashboardPage() {
   useEffect(() => { loadStats(); }, [loadStats]);
 
   // Real-time refresh on trade events
-  useEffect(() => {
-    const token = localStorage.getItem('admin_token');
-    if (!token) return;
-    const socket = io('/ws', { auth: { token }, transports: ['websocket'] });
-    socket.on('admin:trade:opened', () => loadStats());
-    socket.on('admin:trade:closed', () => loadStats());
-    return () => { socket.disconnect(); };
-  }, [loadStats]);
+  useEffect(() => openAdminSocket({
+    'admin:trade:opened': () => loadStats(),
+    'admin:trade:closed': () => loadStats(),
+  }), [loadStats]);
 
   if (loading) {
     return (

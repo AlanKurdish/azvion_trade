@@ -25,19 +25,35 @@ class LocalizedName {
 }
 
 class GoldPriceItem {
-  GoldPriceItem({required this.id, required this.name, required this.price, this.imageUrl, this.updatedAt});
+  GoldPriceItem({
+    required this.id,
+    required this.name,
+    required this.price,
+    required this.currency,
+    this.isLive = false,
+    this.imageUrl,
+    this.updatedAt,
+  });
   final String id;
   final LocalizedName name;
   final double price;
+
+  /// What the price is in: the item's own currency (USD or IQD), or the page's when it has none.
+  final String currency;
+
+  /// The price follows the live gold or silver price right now; `gold:prices` brings the next ones.
+  final bool isLive;
 
   /// The product picture the admin uploaded, as the server gives it (usually /uploads/gold/...).
   final String? imageUrl;
   final DateTime? updatedAt;
 
-  factory GoldPriceItem.fromJson(Map<String, dynamic> j) => GoldPriceItem(
+  factory GoldPriceItem.fromJson(Map<String, dynamic> j, {required String pageCurrency}) => GoldPriceItem(
         id: '${j['id']}',
         name: LocalizedName.fromJson(j),
         price: _num(j['price']),
+        currency: _text(j['currency']) ?? pageCurrency,
+        isLive: j['isLive'] == true,
         imageUrl: _text(j['imageUrl']),
         updatedAt: DateTime.tryParse('${j['updatedAt']}')?.toLocal(),
       );
@@ -51,31 +67,32 @@ class GoldPriceGroup {
   final String unit;
   final List<GoldPriceItem> items;
 
-  factory GoldPriceGroup.fromJson(Map<String, dynamic> j) => GoldPriceGroup(
+  factory GoldPriceGroup.fromJson(Map<String, dynamic> j, {required String pageCurrency}) => GoldPriceGroup(
         id: '${j['id']}',
         name: LocalizedName.fromJson(j),
         unit: '${j['unit'] ?? 'GRAM'}',
         items: ((j['items'] as List?) ?? const [])
-            .map((e) => GoldPriceItem.fromJson((e as Map).cast<String, dynamic>()))
+            .map((e) => GoldPriceItem.fromJson((e as Map).cast<String, dynamic>(), pageCurrency: pageCurrency))
             .toList(),
       );
 }
 
 class GoldPricesData {
-  GoldPricesData({required this.imageUrl, required this.currency, required this.updatedAt, required this.groups});
+  GoldPricesData({required this.imageUrl, required this.updatedAt, required this.groups});
   final String? imageUrl;
-  final String currency;
   final DateTime? updatedAt;
   final List<GoldPriceGroup> groups;
 
-  factory GoldPricesData.fromJson(Map<String, dynamic> j) => GoldPricesData(
-        imageUrl: _text(j['imageUrl']),
-        currency: _text(j['currency']) ?? 'IQD',
-        updatedAt: j['updatedAt'] == null ? null : DateTime.tryParse('${j['updatedAt']}')?.toLocal(),
-        groups: ((j['groups'] as List?) ?? const [])
-            .map((e) => GoldPriceGroup.fromJson((e as Map).cast<String, dynamic>()))
-            .toList(),
-      );
+  factory GoldPricesData.fromJson(Map<String, dynamic> j) {
+    final currency = _text(j['currency']) ?? 'IQD';
+    return GoldPricesData(
+      imageUrl: _text(j['imageUrl']),
+      updatedAt: j['updatedAt'] == null ? null : DateTime.tryParse('${j['updatedAt']}')?.toLocal(),
+      groups: ((j['groups'] as List?) ?? const [])
+          .map((e) => GoldPriceGroup.fromJson((e as Map).cast<String, dynamic>(), pageCurrency: currency))
+          .toList(),
+    );
+  }
 }
 
 /// The gold prices page the admin fills in (public, no sign-in needed).

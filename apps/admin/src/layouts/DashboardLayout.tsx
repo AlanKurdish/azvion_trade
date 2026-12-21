@@ -3,10 +3,10 @@ import { useAuthStore } from '../stores/auth-store';
 import { LayoutDashboard, Users, TrendingUp, Settings, LogOut, BarChart3, Globe, History, Image, Layers, CreditCard, Activity, FileText, Wallet, Coins } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LANGUAGES, isRtl } from '../i18n';
-import { useCallback, useEffect, useState, useRef } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { useCallback, useEffect, useState } from 'react';
 import api from '../lib/api';
-import { emitAdminEvent, WALLET_UPDATED } from '../lib/adminEvents';
+import { openAdminSocket } from '../lib/adminSocket';
+import { ADMIN_PRICES, emitAdminEvent, WALLET_UPDATED } from '../lib/adminEvents';
 import type { WalletSummary } from '../lib/wallet';
 
 const navKeys = [
@@ -32,7 +32,6 @@ export default function DashboardLayout() {
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [onlineCount, setOnlineCount] = useState(0);
   const [walletPending, setWalletPending] = useState(0);
-  const socketRef = useRef<Socket | null>(null);
   const { pathname } = useLocation();
 
   // Pending deposits + withdrawals, for the badge on the wallet nav entry
@@ -53,21 +52,15 @@ export default function DashboardLayout() {
   }, [i18n.language, rtl]);
 
   // Socket.IO for online user count
-  useEffect(() => {
-    const token = localStorage.getItem('admin_token');
-    if (!token) return;
-    const socket = io('/ws', { auth: { token }, transports: ['websocket'] });
-    socketRef.current = socket;
-    socket.on('admin:online-users', (data: { count: number }) => {
-      setOnlineCount(data.count);
-    });
+  useEffect(() => openAdminSocket({
+    'admin:online-users': (data: { count: number }) => setOnlineCount(data.count),
     // A deposit/withdrawal was created or changed: refresh the badge and tell open pages
-    socket.on(WALLET_UPDATED, (data: unknown) => {
+    [WALLET_UPDATED]: (data: unknown) => {
       loadWalletSummary();
       emitAdminEvent(WALLET_UPDATED, data);
-    });
-    return () => { socket.disconnect(); socketRef.current = null; };
-  }, [loadWalletSummary]);
+    },
+    [ADMIN_PRICES]: (data: unknown) => emitAdminEvent(ADMIN_PRICES, data),
+  }), [loadWalletSummary]);
 
   const changeLang = (code: string) => {
     i18n.changeLanguage(code);

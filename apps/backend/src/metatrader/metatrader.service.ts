@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
 import { v4 as uuidv4 } from 'uuid';
 import WebSocket from 'ws';
+import { METAL_PAIRS, MetalPair } from '../common/price-formula';
 
 export interface MtTradeResult {
   orderId: string;
@@ -22,6 +23,16 @@ export interface MtSymbol {
   symbol: string;
   description: string;
   digits: number;
+}
+
+/** The last bid and ask of gold or silver. */
+export interface MetalQuote {
+  /** The broker's name for it, e.g. XAUUSD.ecn. */
+  symbol: string;
+  bid: number;
+  ask: number;
+  /** When it reached this server (ms). */
+  at: number;
 }
 
 @Injectable()
@@ -41,6 +52,13 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
 
   // Formula cache: mtSymbol -> Array<{ symbolId, formula }>
   private formulaCache: Map<string, Array<{ symbolId: string; formula: string }>> = new Map();
+
+  // Gold and silver, which always stream because gold prices can follow them.
+  private metalSymbols = new Map<MetalPair, string>(); // pair -> the broker's name
+  private metalQuotes = new Map<MetalPair, MetalQuote>();
+  private metalListeners = new Set<() => void>();
+  /** Streamed only for the gold prices: not a tradable symbol, so not sent to users. */
+  private quoteOnly = new Set<string>();
 
   constructor(
     private configService: ConfigService,
@@ -177,6 +195,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
           );
           if (msg.type === 'prices') {
             this.lastPriceAt = Date.now();
+            this.handleMetalQuotes(msg.data);
             this.handlePriceUpdate(msg.data);
           } else if (msg.type === 'positions') {
             this.handlePositionUpdate(msg.data);
@@ -330,6 +349,8 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     });
 
     const symbolNames = [...new Set(symbols.map((s) => s.mtSymbol))];
+    // Not awaited: it may ask the bridge, and the tradable prices must not wait for that.
+    void this.subscribeToMetals(symbolNames);
     if (symbolNames.length === 0) {
       this.logger.warn(
         'No tradable symbols found — price stream will receive nothing. Mark symbols isTradable=true to start streaming.',
@@ -341,6 +362,80 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     );
     this.expectPrices = true;
     this.logger.log(`Subscribed to prices: ${symbolNames.join(', ')}`);
+  }
+
+  /**
+   * Subscribe gold and silver, under the names this broker gives them: the
+   * tradable symbols' own when there is one, else looked up in its symbol list.
+   */
+  private async subscribeToMetals(tradable: string[]) {
+    const ws = this.priceWs;
+    const find = (names: string[], pair: MetalPair) =>
+      names
+        .filter((n) => n.toUpperCase().startsWith(pair))
+        .sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+    const found = new Map<MetalPair, string>();
+    for (const pair of METAL_PAIRS) {
+      const name = find(tradable, pair);
+      if (name) found.set(pair, name);
+    }
+    if (found.size < METAL_PAIRS.length) {
+      let names: string[] = [];
+      try {
+        names = (await this.callBridge<MtSymbol[]>('GET', '/symbols')).map(
+          (s) => s.symbol,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Could not look up gold and silver at the broker: ${(err as Error).message}`,
+        );
+      }
+      for (const pair of METAL_PAIRS) {
+        if (!found.has(pair)) found.set(pair, find(names, pair) ?? pair);
+      }
+    }
+    if (!ws || this.priceWs !== ws || ws.readyState !== WebSocket.OPEN) return;
+
+    this.metalSymbols = found;
+    this.quoteOnly = new Set(
+      [...found.values()].filter((name) => !tradable.includes(name)),
+    );
+    const names = [...found.values()];
+    ws.send(JSON.stringify({ action: 'subscribe', symbols: names }));
+    this.logger.log(`Gold prices follow: ${names.join(', ')}`);
+  }
+
+  /** Keeps the last gold and silver quotes and tells whoever prices by them. */
+  private handleMetalQuotes(
+    prices: Array<{ symbol: string; bid: number; ask: number }>,
+  ) {
+    let any = false;
+    for (const [pair, symbol] of this.metalSymbols) {
+      const p = prices.find((x) => x.symbol === symbol);
+      // The bridge sends 0 for a symbol that has no quote yet.
+      if (!p || !(p.bid > 0) || !(p.ask > 0)) continue;
+      this.metalQuotes.set(pair, { symbol, bid: p.bid, ask: p.ask, at: Date.now() });
+      any = true;
+    }
+    if (!any) return;
+    for (const listener of this.metalListeners) {
+      try {
+        listener();
+      } catch (err) {
+        this.logger.error('A gold price listener failed', err as Error);
+      }
+    }
+  }
+
+  /** The last quote of gold (XAUUSD) or silver (XAGUSD), or null before the first one. */
+  metalQuote(pair: MetalPair): MetalQuote | null {
+    return this.metalQuotes.get(pair) ?? null;
+  }
+
+  /** Calls `listener` on every new gold or silver quote; returns how to stop it. */
+  onMetalQuotes(listener: () => void): () => void {
+    this.metalListeners.add(listener);
+    return () => this.metalListeners.delete(listener);
   }
 
   /**
@@ -409,6 +504,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     const userPrices: any[] = [];
 
     for (const price of prices) {
+      if (this.quoteOnly.has(price.symbol)) continue;
       const tradeMode = price.trade_mode ?? 4;
       const formulas = this.formulaCache.get(price.symbol);
 
@@ -442,10 +538,12 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     // Broadcast to ALL user clients
     this.wsGateway.broadcastToAll('price:update:all', userPrices);
 
-    // Admin always gets raw bid/ask (no formula applied)
+    // Admin always gets raw bid/ask (no formula applied). `pair` marks gold and silver.
+    const pairOf = new Map([...this.metalSymbols].map(([pair, name]) => [name, pair]));
     this.wsGateway.emitAdminPriceUpdate(
       prices.map((p) => ({
         symbol: p.symbol,
+        pair: pairOf.get(p.symbol),
         bid: p.bid,
         ask: p.ask,
         time: p.time,

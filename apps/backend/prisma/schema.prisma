@@ -380,7 +380,7 @@ model WalletRequestLog {
   @@map("wallet_request_logs")
 }
 
-// ── Gold prices set by hand in the admin panel, shown in groups ──
+// ── Gold prices the admin sets by hand or by a live formula, shown in groups ──
 
 model GoldPriceGroup {
   id        String   @id @default(uuid())
@@ -405,7 +405,16 @@ model GoldPriceItem {
   nameEn    String   @map("name_en") @db.VarChar(100)
   nameAr    String?  @map("name_ar") @db.VarChar(100)
   nameCkb   String?  @map("name_ckb") @db.VarChar(100)
+  /// The fixed price, or the last price the formula gave (0 until it has given one).
   price     Decimal  @db.Decimal(18, 2)
+  /// FIXED: `price` as typed. FORMULA: `formula` applied to the live quote of `pair`.
+  priceMode String   @default("FIXED") @map("price_mode") @db.VarChar(10)
+  /// XAUUSD or XAGUSD. Kept with the formula while the price is FIXED, to switch back.
+  pair      String?  @db.VarChar(10)
+  /// Uses ask and bid, e.g. ask*32.154/24*21/200 (see common/price-formula.ts).
+  formula   String?  @db.VarChar(500)
+  /// USD or IQD: what `price` is in. Null (saved before this choice): the page's currency.
+  currency  String?  @db.VarChar(3)
   /// Optional product picture, uploaded through POST /gold-prices/image.
   imageUrl  String?  @map("image_url") @db.VarChar(191)
   order     Int      @default(0)

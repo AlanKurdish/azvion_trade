@@ -1,14 +1,21 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronUp, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { parsePrice, type GoldGroup, type GoldItem } from '../../lib/gold';
+import { Activity, ChevronDown, ChevronUp, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  emptyPricing, formatPrice, knownCurrency, parsePrice, pricingBody, pricingProblem,
+  type GoldGroup, type GoldItem, type ItemCurrency, type PriceMode, type PricingBody, type PricingDraft,
+} from '../../lib/gold';
+import type { LiveQuotes } from '../../lib/liveQuotes';
+import LiveDot from '../price/LiveDot';
+import PricingFields from '../price/PricingFields';
 import Toggle from '../Toggle';
 
 export interface NewItemValues {
   nameEn: string;
   nameAr: string;
   nameCkb: string;
-  price: number;
+  pricing: PricingBody;
+  currency: ItemCurrency;
 }
 
 interface Props {
@@ -17,7 +24,9 @@ interface Props {
   groupCount: number;
   /** Every group, for the "move to group" select. */
   groups: GoldGroup[];
-  currency: string;
+  /** The page's currency, which a new product starts with. */
+  pageCurrency: string;
+  quotes: LiveQuotes;
   drafts: Record<string, string>;
   busy: boolean;
   onDraft: (itemId: string, value: string) => void;
@@ -27,7 +36,8 @@ interface Props {
   onDeleteGroup: () => void;
   onMoveItem: (itemIndex: number, dir: -1 | 1) => void;
   onToggleItem: (item: GoldItem) => void;
-  onEditItem: (item: GoldItem) => void;
+  /** `mode` opens the editor with that way of pricing chosen. */
+  onEditItem: (item: GoldItem, mode?: PriceMode) => void;
   onDeleteItem: (item: GoldItem) => void;
   onItemToGroup: (item: GoldItem, groupId: string) => void;
   /** Opens the file picker for this price's picture. */
@@ -39,14 +49,16 @@ interface Props {
   onAddItem: (values: NewItemValues) => Promise<string | null>;
 }
 
-const emptyNew = { nameEn: '', nameAr: '', nameCkb: '', price: '' };
+const emptyNames = { nameEn: '', nameAr: '', nameCkb: '' };
 const iconBtn = 'p-1.5 rounded text-gray-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:hover:bg-transparent';
 const smallInput = 'w-full px-3 py-2 bg-[#0f172a] border border-[#334155] rounded text-sm text-white focus:outline-none focus:border-[#D4AF37]';
 
 export default function GoldGroupCard(props: Props) {
-  const { group, index, groupCount, groups, currency, drafts, busy } = props;
+  const { group, index, groupCount, groups, pageCurrency, quotes, drafts, busy } = props;
   const { t } = useTranslation();
-  const [newItem, setNewItem] = useState(emptyNew);
+  const [newItem, setNewItem] = useState(emptyNames);
+  const [pricingDraft, setPricing] = useState<PricingDraft>(emptyPricing);
+  const pricing = { ...pricingDraft, currency: pricingDraft.currency ?? knownCurrency(pageCurrency) };
   const [addError, setAddError] = useState('');
   const [adding, setAdding] = useState(false);
 
@@ -56,15 +68,18 @@ export default function GoldGroupCard(props: Props) {
   const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
     const nameEn = newItem.nameEn.trim();
-    const price = parsePrice(newItem.price);
+    const priced = pricingBody(pricing);
     if (!nameEn) return setAddError(t('goldPrices.nameEnRequired'));
-    if (price === null) return setAddError(t('goldPrices.invalidPrice'));
+    if ('problem' in priced) return setAddError(pricingProblem(t, priced.problem, priced.near));
+    if (!pricing.currency) return setAddError(t('goldPrices.chooseCurrency'));
     setAdding(true);
     setAddError('');
-    const err = await props.onAddItem({ nameEn, nameAr: newItem.nameAr.trim(), nameCkb: newItem.nameCkb.trim(), price });
+    const err = await props.onAddItem({ nameEn, nameAr: newItem.nameAr.trim(), nameCkb: newItem.nameCkb.trim(), pricing: priced.body, currency: pricing.currency });
     setAdding(false);
-    if (err) setAddError(err);
-    else setNewItem(emptyNew);
+    if (err) return setAddError(err);
+    setNewItem(emptyNames);
+    // The next item is likely priced the same way.
+    setPricing((p) => ({ ...emptyPricing, mode: p.mode, pair: p.pair, currency: p.currency }));
   };
 
   return (
@@ -166,6 +181,30 @@ export default function GoldGroupCard(props: Props) {
                 </p>
               </div>
 
+              {item.priceMode === 'FORMULA' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => props.onEditItem(item)}
+                  title={t('goldPrices.editItemPricing')}
+                  className="w-[13.5rem] px-3 py-1.5 bg-[#0f172a] border border-[#334155] rounded text-start hover:border-[#D4AF37] disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-2 text-sm text-white" title={item.isLive ? undefined : t('goldPrices.notLive')}>
+                    <LiveDot on={item.isLive} />
+                    {item.price > 0 ? (
+                      <span dir="ltr" className="font-semibold tabular-nums truncate">
+                        {formatPrice(item.price)} <span className="text-xs font-normal text-gray-400">{item.currency}</span>
+                      </span>
+                    ) : (
+                      <span className="text-xs text-gray-400 truncate">{t('goldPrices.noPriceYet')}</span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1.5 mt-0.5 text-xs text-gray-400">
+                    <span className="text-[#D4AF37] shrink-0">{item.pair && t(`priceFormula.metals.${item.pair}`)}</span>
+                    <span dir="ltr" className="font-mono truncate">{item.formula}</span>
+                  </span>
+                </button>
+              ) : (
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -183,10 +222,27 @@ export default function GoldGroupCard(props: Props) {
                         : 'border-[#334155] focus:border-[#D4AF37]'
                   }`}
                 />
-                <span className="text-xs text-gray-400 w-12 truncate" title={currency}>{currency}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => props.onEditItem(item)}
+                  title={t('goldPrices.changeCurrency')}
+                  className="text-xs text-gray-400 w-12 truncate text-start hover:text-[#D4AF37] disabled:opacity-50"
+                >
+                  {item.currency}
+                </button>
               </div>
+              )}
 
               <div className="flex items-center gap-1">
+                <button
+                  className={`${iconBtn} me-1 ${item.priceMode === 'FORMULA' ? 'invisible' : ''}`}
+                  disabled={busy}
+                  onClick={() => props.onEditItem(item, 'FORMULA')}
+                  title={t('goldPrices.makeLive')}
+                >
+                  <Activity size={16} />
+                </button>
                 <Toggle
                   checked={item.isActive}
                   disabled={busy}
@@ -228,7 +284,6 @@ export default function GoldGroupCard(props: Props) {
       {/* Add a price */}
       <form onSubmit={addItem} className="px-5 py-4 border-t border-[#334155] bg-[#0f172a]/40 rounded-b-xl">
         <p className="text-xs text-gray-400 mb-2">{t('goldPrices.addItemTitle')}</p>
-        {/* The three names on one row, the price and the button below: the card is too narrow for five. */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-start">
           <input
             value={newItem.nameEn}
@@ -254,16 +309,11 @@ export default function GoldGroupCard(props: Props) {
             placeholder={t('goldPrices.nameCkb')}
             className={smallInput}
           />
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={newItem.price}
-            onChange={(e) => setNewItem({ ...newItem, price: e.target.value })}
-            dir="ltr"
-            placeholder={`${t('goldPrices.price')} (${currency}) *`}
-            className={`${smallInput} sm:col-span-2`}
-          />
+        </div>
+        <div className="flex flex-wrap items-end justify-between gap-3 mt-3">
+          <div className="flex-1 min-w-[16rem]">
+            <PricingFields value={pricing} onChange={setPricing} quotes={quotes} />
+          </div>
           <button
             type="submit"
             disabled={busy || adding}

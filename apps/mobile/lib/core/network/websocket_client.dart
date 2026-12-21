@@ -82,6 +82,8 @@ class WebSocketClient {
       for (final id in _activeTrades) {
         _socket?.emit('subscribe:trade', {'tradeId': id});
       }
+      // For pages that load again what they may have missed.
+      _emit('connected', null);
     });
 
     _socket!.onDisconnect((reason) {
@@ -148,6 +150,11 @@ class WebSocketClient {
     // The admin changed the gold prices page
     _socket!.on('gold:updated', (data) {
       _emit('gold:updated', data);
+    });
+
+    // The gold prices that follow the market, about once a second
+    _socket!.on('gold:prices', (data) {
+      _emit('gold:prices', data);
     });
 
     // Online users count

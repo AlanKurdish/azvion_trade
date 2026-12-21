@@ -4,7 +4,7 @@ import {
   IsBoolean,
   IsOptional,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export class UpdateSymbolDto {
   @IsString()
@@ -29,9 +29,11 @@ export class UpdateSymbolDto {
   @IsOptional()
   amountLabel?: string;
 
+  /** Null or empty: no formula, the market price as it is. */
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || null : value))
   @IsString()
   @IsOptional()
-  formula?: string;
+  formula?: string | null;
 
   @Type(() => Number)
   @IsNumber()

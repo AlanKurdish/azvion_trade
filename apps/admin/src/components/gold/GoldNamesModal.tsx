@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import { GOLD_UNITS, type GoldUnit } from '../../lib/gold';
+import { GOLD_UNITS, pricingBody, pricingProblem, type GoldUnit, type PricingDraft } from '../../lib/gold';
+import type { LiveQuotes } from '../../lib/liveQuotes';
+import PricingFields from '../price/PricingFields';
 
 export interface GoldNamesValues {
   nameEn: string;
@@ -9,6 +11,8 @@ export interface GoldNamesValues {
   nameCkb: string;
   unit: GoldUnit;
   isActive: boolean;
+  /** Items only: how the price is made. */
+  pricing?: PricingDraft;
 }
 
 interface Props {
@@ -16,6 +20,8 @@ interface Props {
   initial: GoldNamesValues;
   /** Groups have a unit; prices do not. */
   withUnit: boolean;
+  /** What the price fields need, when `initial` has a pricing. */
+  live?: { quotes: LiveQuotes; saved: { price: number; currency: string } };
   submitLabel: string;
   onClose: () => void;
   /** Resolves to an error message, or null when saved. */
@@ -24,8 +30,8 @@ interface Props {
 
 const inputClass = 'w-full px-3 py-2 bg-[#0f172a] border border-[#334155] rounded text-sm text-white focus:outline-none focus:border-[#D4AF37]';
 
-/** Create or edit the three names (and unit / active) of a group or a price. */
-export default function GoldNamesModal({ title, initial, withUnit, submitLabel, onClose, onSubmit }: Props) {
+/** Create or edit the three names (and unit / price / active) of a group or an item. */
+export default function GoldNamesModal({ title, initial, withUnit, live, submitLabel, onClose, onSubmit }: Props) {
   const { t } = useTranslation();
   const [form, setForm] = useState(initial);
   const [error, setError] = useState('');
@@ -38,6 +44,11 @@ export default function GoldNamesModal({ title, initial, withUnit, submitLabel, 
       setError(t('goldPrices.nameEnRequired'));
       return;
     }
+    const priced = values.pricing && pricingBody(values.pricing);
+    if (priced && 'problem' in priced) {
+      setError(pricingProblem(t, priced.problem, priced.near));
+      return;
+    }
     setSaving(true);
     setError('');
     const err = await onSubmit(values);
@@ -48,7 +59,7 @@ export default function GoldNamesModal({ title, initial, withUnit, submitLabel, 
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155] w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-[#1e293b] p-6 rounded-xl border border-[#334155] w-full max-w-lg max-h-full overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold">{title}</h3>
           <button onClick={onClose} className="text-gray-400 hover:text-white" title={t('goldPrices.close')}><X size={20} /></button>
@@ -105,6 +116,17 @@ export default function GoldNamesModal({ title, initial, withUnit, submitLabel, 
                 ))}
               </select>
               <p className="text-xs text-gray-500 mt-1">{t('goldPrices.unitHelp')}</p>
+            </div>
+          )}
+          {form.pricing && live && (
+            <div>
+              <p className="text-xs text-gray-400 mb-1">{t('goldPrices.price')} *</p>
+              <PricingFields
+                value={form.pricing}
+                onChange={(pricing) => setForm((prev) => ({ ...prev, pricing }))}
+                quotes={live.quotes}
+                saved={live.saved}
+              />
             </div>
           )}
           <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">

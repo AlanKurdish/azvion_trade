@@ -14,12 +14,15 @@ import {
   isStoredName,
   saveImage,
 } from '../common/storage';
+import { MetalPair, parseFormula, PriceFormula } from '../common/price-formula';
+import { GoldLiveService } from './gold-live.service';
 import {
   CreateGroupDto,
   CreateItemDto,
   GoldPageDto,
   PricesDto,
   UpdateGroupDto,
+  PriceMode,
   UpdateItemDto,
 } from './dto/gold-prices.dto';
 
@@ -30,16 +33,23 @@ const KEYS = {
 const DEFAULT_CURRENCY = 'IQD';
 
 type GroupWithItems = GoldPriceGroup & { items: GoldPriceItem[] };
+type Pricing = Pick<UpdateItemDto, 'priceMode' | 'price' | 'pair' | 'formula'>;
 
-/** Gold prices the admin types in, shown in groups under one picture. */
+const isFormula = (item: GoldPriceItem) => item.priceMode === 'FORMULA';
+
+/** Gold prices, typed in or following the market by a formula, in groups under one picture. */
 @Injectable()
 export class GoldPricesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ws: WsGateway,
+    private readonly live: GoldLiveService,
   ) {}
 
-  /** What the app shows: active groups with their active items. */
+  /**
+   * What the app shows: active groups with their active items. Never the formulas: they
+   * would tell customers the shop's margin.
+   */
   async publicView() {
     const [page, groups] = await Promise.all([
       this.page(),
@@ -54,11 +64,22 @@ export class GoldPricesService {
         orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
       }),
     ]);
-    const shown = groups.filter((g) => g.items.length > 0);
+    const shown = groups
+      // A formula that has not given a price yet has nothing to show.
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((i) => !isFormula(i) || this.priceOf(i) > 0),
+      }))
+      .filter((g) => g.items.length > 0);
+    const changedAt = this.lastChange(shown);
+    const liveAt = this.live.liveAt();
     return {
       ...page,
-      updatedAt: this.lastChange(shown),
-      groups: shown.map((g) => this.groupView(g)),
+      updatedAt:
+        liveAt && (!changedAt || liveAt > changedAt) ? liveAt : changedAt,
+      groups: shown.map((g) =>
+        this.groupView(g, (i) => this.publicItem(i, page.currency)),
+      ),
     };
   }
 
@@ -76,7 +97,14 @@ export class GoldPricesService {
     return {
       ...page,
       updatedAt: this.lastChange(groups),
-      groups: groups.map((g) => this.groupView(g)),
+      groups: groups.map((g) =>
+        this.groupView(g, (i) => ({
+          ...this.publicItem(i, page.currency),
+          priceMode: i.priceMode as PriceMode,
+          pair: i.pair as MetalPair | null,
+          formula: i.formula,
+        })),
+      ),
     };
   }
 
@@ -98,7 +126,7 @@ export class GoldPricesService {
     if (dto.imageUrl !== undefined && before.imageUrl !== dto.imageUrl) {
       await this.removeImagesIfUnused([before.imageUrl]);
     }
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
@@ -119,14 +147,14 @@ export class GoldPricesService {
     await this.prisma.goldPriceGroup.create({
       data: { ...dto, order: (last._max.order ?? -1) + 1 },
     });
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
   async updateGroup(id: string, dto: UpdateGroupDto) {
     await this.mustFindGroup(id);
     await this.prisma.goldPriceGroup.update({ where: { id }, data: dto });
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
@@ -140,27 +168,42 @@ export class GoldPricesService {
     });
     await this.prisma.goldPriceGroup.delete({ where: { id } });
     await this.removeImagesIfUnused(items.map((i) => i.imageUrl));
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
   async createItem(groupId: string, dto: CreateItemDto) {
     await this.mustFindGroup(groupId);
+    const pricing = this.newPricing(dto);
     const last = await this.prisma.goldPriceItem.aggregate({
       where: { groupId },
       _max: { order: true },
     });
     await this.prisma.goldPriceItem.create({
-      data: { ...dto, groupId, order: (last._max.order ?? -1) + 1 },
+      data: {
+        nameEn: dto.nameEn,
+        nameAr: dto.nameAr,
+        nameCkb: dto.nameCkb,
+        currency: dto.currency,
+        imageUrl: dto.imageUrl,
+        isActive: dto.isActive ?? undefined,
+        ...pricing,
+        groupId,
+        order: (last._max.order ?? -1) + 1,
+      },
     });
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
   async updateItem(id: string, dto: UpdateItemDto) {
     const item = await this.prisma.goldPriceItem.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Price not found');
-    const data: Prisma.GoldPriceItemUncheckedUpdateInput = { ...dto };
+    const { priceMode, price, pair, formula, ...rest } = dto;
+    const data: Prisma.GoldPriceItemUncheckedUpdateInput = {
+      ...rest,
+      ...this.changedPricing(item, { priceMode, price, pair, formula }),
+    };
     if (dto.groupId && dto.groupId !== item.groupId) {
       await this.mustFindGroup(dto.groupId);
       const last = await this.prisma.goldPriceItem.aggregate({
@@ -174,7 +217,7 @@ export class GoldPricesService {
     if (dto.imageUrl !== undefined && dto.imageUrl !== oldImage) {
       await this.removeImagesIfUnused([oldImage]);
     }
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
@@ -183,7 +226,7 @@ export class GoldPricesService {
     if (!item) throw new NotFoundException('Price not found');
     await this.prisma.goldPriceItem.delete({ where: { id } });
     await this.removeImagesIfUnused([item.imageUrl]);
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
@@ -196,7 +239,7 @@ export class GoldPricesService {
         }),
       ),
     );
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
@@ -209,25 +252,101 @@ export class GoldPricesService {
         }),
       ),
     );
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
-  /** Many prices at once, from the admin's "save prices" button. */
+  /** Many fixed prices at once, from the admin's "save prices" button. Formula prices are left as they are. */
   async updatePrices(dto: PricesDto) {
     await this.prisma.$transaction(
       dto.prices.map((p) =>
         this.prisma.goldPriceItem.updateMany({
-          where: { id: p.id },
+          where: { id: p.id, priceMode: 'FIXED' },
           data: { price: p.price },
         }),
       ),
     );
-    this.changed();
+    await this.changed();
     return this.adminView();
   }
 
   // ── helpers ──
+
+  /** The pricing of a new item. */
+  private newPricing(dto: Pricing) {
+    if (dto.priceMode === 'FORMULA') {
+      const { pair, formula, price } = this.formulaPricing(dto.pair, dto.formula);
+      // 0 means "no price yet": the app does not show the item until there is one.
+      return { priceMode: 'FORMULA', pair, formula, price: price ?? 0 };
+    }
+    if (dto.price == null)
+      throw new UnprocessableEntityException('Enter a price.');
+    return { priceMode: 'FIXED', price: dto.price };
+  }
+
+  /** The pricing columns a change writes, checked together with what the item already has. */
+  private changedPricing(
+    item: GoldPriceItem,
+    dto: Pricing,
+  ): Prisma.GoldPriceItemUncheckedUpdateInput {
+    if (Object.values(dto).every((v) => v === undefined)) return {};
+    const mode = dto.priceMode ?? (item.priceMode as PriceMode);
+
+    if (mode === 'FIXED') {
+      if (dto.price == null && isFormula(item) && !(this.priceOf(item) > 0))
+        throw new UnprocessableEntityException('Enter a price.');
+      // Without a typed price, one that followed the market stops where it is. The formula
+      // stays on the item, so the admin can switch back to it.
+      return { priceMode: 'FIXED', price: dto.price ?? this.priceOf(item) };
+    }
+
+    if (dto.price != null && dto.priceMode == null)
+      throw new UnprocessableEntityException(
+        'This price follows a formula. Make it a fixed price to type one.',
+      );
+    const next = this.formulaPricing(
+      dto.pair === undefined ? item.pair : dto.pair,
+      dto.formula === undefined ? item.formula : dto.formula,
+    );
+    return {
+      priceMode: 'FORMULA',
+      pair: next.pair,
+      formula: next.formula,
+      // Without a live quote the old price stays until the formula gives one.
+      price: next.price ?? this.priceOf(item),
+    };
+  }
+
+  /** Checks a pair and formula, and works out the price at the last quote (null without one). */
+  private formulaPricing(
+    pair: string | null | undefined,
+    formula: string | null | undefined,
+  ) {
+    if (!pair)
+      throw new UnprocessableEntityException('Choose gold or silver.');
+    let parsed: PriceFormula;
+    try {
+      parsed = parseFormula(formula ?? '');
+    } catch (err) {
+      throw new UnprocessableEntityException((err as Error).message);
+    }
+    if (!parsed.usesPrice)
+      throw new UnprocessableEntityException(
+        'Use ask or bid in the formula, or make it a fixed price.',
+      );
+    const price = this.live.priceNow(pair as MetalPair, parsed);
+    if (price === null)
+      throw new UnprocessableEntityException(
+        'The formula does not give a price above 0 at the current market price.',
+      );
+    return { pair, formula: formula!, price: price ?? null };
+  }
+
+  /** The typed price, or the live one of a formula item (the stored one until there is a quote). */
+  private priceOf(item: GoldPriceItem): number {
+    const live = isFormula(item) ? this.live.priceOf(item.id) : undefined;
+    return live ?? Number(item.price);
+  }
 
   private async page() {
     const rows = await this.prisma.appSetting.findMany({
@@ -250,7 +369,7 @@ export class GoldPricesService {
     return last;
   }
 
-  private groupView(g: GroupWithItems) {
+  private groupView<T>(g: GroupWithItems, itemView: (i: GoldPriceItem) => T) {
     return {
       id: g.id,
       nameEn: g.nameEn,
@@ -259,17 +378,24 @@ export class GoldPricesService {
       unit: g.unit,
       isActive: g.isActive,
       order: g.order,
-      items: g.items.map((i) => ({
-        id: i.id,
-        nameEn: i.nameEn,
-        nameAr: i.nameAr,
-        nameCkb: i.nameCkb,
-        price: Number(i.price),
-        imageUrl: i.imageUrl,
-        isActive: i.isActive,
-        order: i.order,
-        updatedAt: i.updatedAt,
-      })),
+      items: g.items.map(itemView),
+    };
+  }
+
+  private publicItem(i: GoldPriceItem, pageCurrency: string) {
+    return {
+      id: i.id,
+      nameEn: i.nameEn,
+      nameAr: i.nameAr,
+      nameCkb: i.nameCkb,
+      price: this.priceOf(i),
+      currency: i.currency ?? pageCurrency,
+      /** Following the market right now; `gold:prices` then streams it. */
+      isLive: isFormula(i) && this.live.isLive(i.id),
+      imageUrl: i.imageUrl,
+      isActive: i.isActive,
+      order: i.order,
+      updatedAt: i.updatedAt,
     };
   }
 
@@ -304,8 +430,9 @@ export class GoldPricesService {
     }
   }
 
-  /** Open apps reload the page. */
-  private changed() {
+  /** The formulas are read again, then open apps reload the page. */
+  private async changed() {
+    await this.live.reload();
     this.ws.broadcastToAll('gold:updated', { at: new Date().toISOString() });
   }
 }

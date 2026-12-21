@@ -245,7 +245,6 @@
     "amountPlaceholder": "Amount (e.g., 1550)",
     "amountLabelPlaceholder": "Amount Label (e.g., 1 kg, 500g, گرام)",
     "formula": "Formula",
-    "formulaPlaceholder": "Price formula (e.g., ask*2/3.1) — uses ask, bid",
     "pricePlaceholder": "Price for customer (USD)",
     "commissionPlaceholder": "Commission (USD)",
     "cancel": "Cancel",
@@ -260,7 +259,10 @@
     "userCommLabel": "User Commission ($)",
     "shopCommLabel": "Shop Commission ($)",
     "perRoleHelp": "Per-role commissions. The legacy field below is kept as a fallback when both are 0.",
-    "legacyFallback": "Legacy fallback {{label}}"
+    "legacyFallback": "Legacy fallback {{label}}",
+    "emptyFormula": "Without a formula, customers get the market's ask price as it is.",
+    "followsHelp": "Gold and Silver fill in the broker's symbol for you.",
+    "saveFailed": "Could not save the symbol"
   },
 
   "categories": {
@@ -662,7 +664,7 @@
 
   "goldPrices": {
     "title": "Gold Prices",
-    "subtitle": "One picture at the top and, below it, the prices you type in, in groups. Hidden groups and prices are not shown in the app.",
+    "subtitle": "One picture at the top and, below it, your items in groups. Each item has a fixed price, or a formula that follows the live gold or silver price. Hidden groups and items are not shown in the app.",
     "lastUpdated": "Prices last updated {{date}}",
     "neverUpdated": "No prices yet",
     "loadFailed": "Could not load the gold prices",
@@ -722,8 +724,13 @@
     "pictureHint": "JPG, PNG or WebP, up to 5 MB. Drop a file on the box or use the button.",
     "imageType": "The picture must be JPG, PNG or WebP",
     "imageTooLarge": "The picture is larger than 5 MB",
-    "currency": "Currency",
-    "currencyHelp": "Shown after every price, e.g. IQD or $. Left empty, it becomes IQD.",
+    "currency": "Page currency",
+    "currencyHelp": "Shown after the price of products that have no currency of their own, e.g. IQD or $, and new products start with it. Left empty, it becomes IQD.",
+    "itemCurrency": "Currency",
+    "changeCurrency": "Change the currency",
+    "chooseCurrency": "Choose USD or IQD",
+    "currencyCheckPrice": "The price is not converted. Check that it is right in {{currency}}.",
+    "currencyCheckFormula": "The formula is not converted. Check that its result is right in {{currency}}.",
     "currencySaved": "Currency saved",
     "save": "Save",
     "create": "Create",
@@ -733,14 +740,41 @@
     "preview": "In the app",
     "previewTitle": "Gold Prices",
     "previewEmpty": "No prices to show",
-    "previewNote": "Shows the saved prices. Hidden groups and prices, and groups with no visible prices, are left out.",
+    "previewNote": "Shows the saved items, with live prices moving. Hidden groups and items, and groups with nothing to show, are left out.",
     "itemPicture": "Picture",
     "addItemPicture": "Add a picture",
     "replaceItemPicture": "Change the picture",
     "removeItemPicture": "Remove the picture",
     "confirmRemoveItemPicture": "Remove the picture of {{name}}?",
     "itemPictureHint": "Each price can have a picture for its card in the app. Click the square next to a price. JPG, PNG or WebP, up to 5 MB.",
-    "previewAll": "All"
+    "previewAll": "All",
+    "editItemPricing": "Change the formula",
+    "makeLive": "Make this price follow gold or silver",
+    "notLive": "No live price from MetaTrader right now: the app keeps showing the last price.",
+    "noPriceYet": "Waiting for the first price; not shown in the app yet"
+  },
+
+  "priceFormula": {
+    "formula": "Formula",
+    "fixed": "Fixed price",
+    "live": "Live formula",
+    "follows": "Which price it follows",
+    "metals": {
+      "XAUUSD": "Gold",
+      "XAGUSD": "Silver"
+    },
+    "priceNow": "Price now",
+    "noQuote": "No live price from MetaTrader right now, so the result cannot be shown.",
+    "notAPrice": "This formula does not give a price above 0 right now.",
+    "needsPrice": "Use ask or bid in the formula, or choose a fixed price.",
+    "help": "ask and bid are the live price of one ounce in US dollars. Put everything else in the formula: the weight, the karat, your profit and, for a price in IQD, the exchange rate.",
+    "problems": {
+      "empty": "Write the formula, e.g. ask/31.1035*0.875*10",
+      "tooLong": "The formula is too long.",
+      "unknown": "\"{{near}}\" cannot be used. Use numbers, ask, bid, + − × ÷ and parentheses.",
+      "missingOperator": "An operation is missing before \"{{near}}\", e.g. ask*1000 and not ask1000.",
+      "incomplete": "The formula is not complete."
+    }
   },
 
   "common": {

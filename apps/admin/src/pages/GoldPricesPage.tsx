@@ -4,22 +4,26 @@ import { Coins, ImageIcon, Plus, Save, Trash2, Upload } from 'lucide-react';
 import api from '../lib/api';
 import { apiErrorMessage } from '../lib/apiError';
 import {
-  IMAGE_MAX_BYTES, IMAGE_TYPES, moveId, parsePrice,
-  type GoldAdminView, type GoldGroup, type GoldItem,
+  IMAGE_MAX_BYTES, IMAGE_TYPES, knownCurrency, moveId, parsePrice, pricingBody, withLivePrices,
+  type GoldAdminView, type GoldGroup, type GoldItem, type PriceMode, type PricingDraft,
 } from '../lib/gold';
+import { useLiveQuotes } from '../lib/liveQuotes';
 import GoldGroupCard, { type NewItemValues } from '../components/gold/GoldGroupCard';
 import GoldNamesModal, { type GoldNamesValues } from '../components/gold/GoldNamesModal';
 import GoldPhonePreview from '../components/gold/GoldPhonePreview';
 
 type ModalState =
   | { kind: 'group'; group: GoldGroup | null }
-  | { kind: 'item'; item: GoldItem };
+  | { kind: 'item'; item: GoldItem; pricing: PricingDraft };
 
 type WriteResponse = Promise<{ data: GoldAdminView }>;
 
-/** Keeps only drafts for prices that still exist and still differ from what is saved. */
+/** The items whose price is typed; the others follow a formula. */
+const fixedItems = (view: GoldAdminView) => view.groups.flatMap((g) => g.items).filter((i) => i.priceMode === 'FIXED');
+
+/** Keeps only drafts for fixed prices that still exist and still differ from what is saved. */
 function pruneDrafts(drafts: Record<string, string>, view: GoldAdminView): Record<string, string> {
-  const saved = new Map(view.groups.flatMap((g) => g.items.map((i) => [i.id, i.price] as const)));
+  const saved = new Map(fixedItems(view).map((i) => [i.id, i.price]));
   const next: Record<string, string> = {};
   for (const [id, value] of Object.entries(drafts)) {
     if (saved.has(id) && parsePrice(value) !== saved.get(id)) next[id] = value;
@@ -45,6 +49,7 @@ export default function GoldPricesPage() {
   const itemFileRef = useRef<HTMLInputElement>(null);
   const pickingItem = useRef<GoldItem | null>(null);
   const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
+  const quotes = useLiveQuotes();
 
   useEffect(() => {
     api.get<GoldAdminView>('/gold-prices/admin')
@@ -82,8 +87,7 @@ export default function GoldPricesPage() {
   };
 
   // Changed prices, for the one "Save prices" button
-  const allItems = data?.groups.flatMap((g) => g.items) ?? [];
-  const changed = allItems.filter((i) => drafts[i.id] !== undefined && parsePrice(drafts[i.id]) !== i.price);
+  const changed = (data ? fixedItems(data) : []).filter((i) => drafts[i.id] !== undefined && parsePrice(drafts[i.id]) !== i.price);
   const invalidCount = changed.filter((i) => parsePrice(drafts[i.id]) === null).length;
 
   // Warn before closing the tab with unsaved prices
@@ -188,12 +192,40 @@ export default function GoldPricesPage() {
   };
 
   const addItem = (group: GoldGroup, v: NewItemValues) =>
-    write(() => api.post(`/gold-prices/groups/${group.id}/items`, { ...v, isActive: true }));
-
-  const saveItemNames = (item: GoldItem, v: GoldNamesValues) =>
-    write(() => api.patch(`/gold-prices/items/${item.id}`, {
-      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, isActive: v.isActive,
+    write(() => api.post(`/gold-prices/groups/${group.id}/items`, {
+      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, ...v.pricing, currency: v.currency, isActive: true,
     }));
+
+  const editItem = (item: GoldItem, mode: PriceMode = item.priceMode) =>
+    setModal({
+      kind: 'item',
+      item,
+      pricing: {
+        mode,
+        // A price typed in the list and not saved yet goes along.
+        price: item.priceMode === 'FIXED' ? (drafts[item.id] ?? String(item.price)) : '',
+        pair: item.pair ?? 'XAUUSD',
+        formula: item.formula ?? '',
+        currency: knownCurrency(item.currency),
+      },
+    });
+
+  const saveItem = async (item: GoldItem, v: GoldNamesValues) => {
+    const priced = v.pricing && pricingBody(v.pricing);
+    const body = priced && 'body' in priced ? priced.body : null;
+    const same = body?.priceMode === item.priceMode && (body.priceMode === 'FIXED'
+      ? body.price === item.price
+      : body.pair === item.pair && body.formula === item.formula);
+    // Sent only when it was changed: other edits leave a product without its own currency as it is.
+    const currency = v.pricing?.currency ?? null;
+    const newCurrency = currency && currency !== knownCurrency(item.currency) ? { currency } : null;
+    const err = await write(() => api.patch(`/gold-prices/items/${item.id}`, {
+      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, isActive: v.isActive, ...(same ? null : body), ...newCurrency,
+    }));
+    // The price in the editor replaces the one typed in the list.
+    if (!err) setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== item.id)));
+    return err;
+  };
 
   if (!data) {
     return (
@@ -207,6 +239,7 @@ export default function GoldPricesPage() {
     );
   }
 
+  const live = withLivePrices(data, quotes);
   const currencyValue = currencyDraft ?? data.currency;
   const currencyDirty = currencyDraft !== null && currencyDraft.trim() !== data.currency;
 
@@ -345,7 +378,7 @@ export default function GoldPricesPage() {
             }}
           />
           {data.groups.some((g) => g.items.length > 0) && (
-            <p className="text-xs text-gray-500 flex items-center gap-1.5 -mb-2">
+            <p className="text-xs text-gray-500 flex items-center gap-1.5 mb-4">
               <ImageIcon size={14} className="shrink-0" /> {t('goldPrices.itemPictureHint')}
             </p>
           )}
@@ -354,14 +387,15 @@ export default function GoldPricesPage() {
               {t('goldPrices.noGroups')}
             </div>
           ) : (
-            data.groups.map((g, i) => (
+            live.groups.map((g, i) => (
               <GoldGroupCard
                 key={g.id}
                 group={g}
                 index={i}
                 groupCount={data.groups.length}
                 groups={data.groups}
-                currency={data.currency}
+                pageCurrency={data.currency}
+                quotes={quotes}
                 drafts={drafts}
                 busy={busy}
                 onDraft={(id, value) => setDrafts((prev) => ({ ...prev, [id]: value }))}
@@ -371,7 +405,7 @@ export default function GoldPricesPage() {
                 onDeleteGroup={() => deleteGroup(g)}
                 onMoveItem={(index, dir) => moveItem(g, index, dir)}
                 onToggleItem={(item) => act(() => api.patch(`/gold-prices/items/${item.id}`, { isActive: !item.isActive }))}
-                onEditItem={(item) => setModal({ kind: 'item', item })}
+                onEditItem={editItem}
                 onDeleteItem={deleteItem}
                 onItemToGroup={(item, groupId) => act(() => api.patch(`/gold-prices/items/${item.id}`, { groupId }))}
                 onPickItemImage={pickItemImage}
@@ -409,7 +443,7 @@ export default function GoldPricesPage() {
         </div>
 
         <div className="xl:sticky xl:top-0">
-          <GoldPhonePreview data={data} />
+          <GoldPhonePreview data={live} />
         </div>
       </div>
 
@@ -440,9 +474,11 @@ export default function GoldPricesPage() {
             nameCkb: modal.item.nameCkb ?? '',
             unit: 'GRAM',
             isActive: modal.item.isActive,
+            pricing: modal.pricing,
           }}
+          live={{ quotes, saved: { price: modal.item.price, currency: modal.item.currency } }}
           onClose={() => setModal(null)}
-          onSubmit={(v) => saveItemNames(modal.item, v)}
+          onSubmit={(v) => saveItem(modal.item, v)}
         />
       )}
     </div>

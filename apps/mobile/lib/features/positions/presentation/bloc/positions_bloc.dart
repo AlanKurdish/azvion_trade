@@ -47,7 +47,7 @@ class PositionsLoading extends PositionsState {}
 class OpenPositionsLoaded extends PositionsState {
   final List<dynamic> positions;
   final Map<String, Map<String, dynamic>> livePnl; // tradeId -> pnl data
-  final Map<String, Map<String, dynamic>> livePrices; // mtSymbol -> price data
+  final Map<String, Map<String, dynamic>> livePrices; // symbolId, or mtSymbol without a formula -> price data
   final String? closingTradeId;
 
   OpenPositionsLoaded({
@@ -103,6 +103,9 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
   final Set<String> _subscribedTradeIds = {};
   final Set<String> _subscribedSymbols = {};
 
+  /// The history the user is looking at; null while the open trades are shown.
+  LoadHistory? _history;
+
   PositionsBloc(this._datasource, this._wsClient) : super(PositionsInitial()) {
     on<LoadOpenPositions>(_onLoadOpen);
     on<LoadHistory>(_onLoadHistory);
@@ -123,15 +126,15 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
     });
 
     // Auto-reload when trades are opened or closed
-    _tradeOpenedSub = _wsClient.on('trade:opened').listen((_) {
-      add(LoadOpenPositions());
-    });
-    _tradeClosedSub = _wsClient.on('trade:closed').listen((_) {
-      add(LoadOpenPositions());
-    });
+    _tradeOpenedSub = _wsClient.on('trade:opened').listen((_) => _reload());
+    _tradeClosedSub = _wsClient.on('trade:closed').listen((_) => _reload());
   }
 
+  /// Loads again the list the user is looking at, open trades or history.
+  void _reload() => add(_history ?? LoadOpenPositions());
+
   Future<void> _onLoadOpen(LoadOpenPositions event, Emitter<PositionsState> emit) async {
+    _history = null;
     // Keep existing pnl/price data if reloading
     final existingPnl = state is OpenPositionsLoaded ? (state as OpenPositionsLoaded).livePnl : <String, Map<String, dynamic>>{};
     final existingPrices = state is OpenPositionsLoaded ? (state as OpenPositionsLoaded).livePrices : <String, Map<String, dynamic>>{};
@@ -140,6 +143,7 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
 
     try {
       final positions = await _datasource.getOpenPositions();
+      if (_history != null) return; // The user went on to the history meanwhile.
 
       // Subscribe to trade P&L for new trades
       for (final trade in positions) {
@@ -162,12 +166,15 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
         livePrices: Map.from(existingPrices),
       ));
     } catch (e) {
+      if (_history != null) return;
       emit(PositionsError(e.toString()));
     }
   }
 
   Future<void> _onLoadHistory(LoadHistory event, Emitter<PositionsState> emit) async {
-    emit(PositionsLoading());
+    final again = identical(_history, event) && state is HistoryLoaded;
+    _history = event;
+    if (!again) emit(PositionsLoading());
     try {
       final results = await Future.wait([
         _datasource.getHistory(
@@ -177,6 +184,7 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
         ),
         _datasource.getStats(),
       ]);
+      if (!identical(_history, event)) return; // Something else is shown by now.
       final data = results[0];
       final stats = results[1];
       emit(HistoryLoaded(
@@ -186,6 +194,7 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
         stats: stats,
       ));
     } catch (e) {
+      if (!identical(_history, event)) return;
       emit(PositionsError(e.toString()));
     }
   }
@@ -199,10 +208,9 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
         // Unsubscribe from closed trade
         _wsClient.unsubscribeTrade(event.tradeId);
         _subscribedTradeIds.remove(event.tradeId);
-        // Reload positions
-        add(LoadOpenPositions());
+        _reload();
       } catch (e) {
-        emit(s.copyWith(closingTradeId: null));
+        if (_history == null) emit(s.copyWith(closingTradeId: null));
       }
     }
   }
@@ -224,12 +232,9 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
       final symbol = event.data['symbol']?.toString() ?? '';
       if (symbol.isEmpty) return;
       final updated = Map<String, Map<String, dynamic>>.from(s.livePrices);
-      // Store by symbolId (for formula prices) and by mtSymbol
-      final symbolId = event.data['symbolId']?.toString();
-      if (symbolId != null) {
-        updated[symbolId] = event.data;
-      }
-      updated[symbol] = event.data;
+      // Many custom pairs follow one MT5 symbol, each with its own price and id. Only the price
+      // of a symbol without a formula comes without an id.
+      updated[event.data['symbolId']?.toString() ?? symbol] = event.data;
       emit(s.copyWith(livePrices: updated));
     }
   }
