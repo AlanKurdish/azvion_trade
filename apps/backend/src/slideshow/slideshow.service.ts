@@ -1,14 +1,11 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateSlideshowDto } from './dto/create-slideshow.dto';
 import { UpdateSlideshowDto } from './dto/update-slideshow.dto';
-import { join } from 'path';
-import { unlink } from 'fs/promises';
+import { removePicture } from '../common/uploads';
 
 @Injectable()
 export class SlideshowService {
-  private readonly logger = new Logger(SlideshowService.name);
-
   constructor(private prisma: PrismaService) {}
 
   async create(dto: CreateSlideshowDto) {
@@ -39,7 +36,7 @@ export class SlideshowService {
 
     // If imageUrl changed, delete the old file
     if (dto.imageUrl && dto.imageUrl !== slide.imageUrl) {
-      this.deleteImageFile(slide.imageUrl);
+      await removePicture(slide.imageUrl);
     }
 
     return this.prisma.slideshow.update({ where: { id }, data: dto });
@@ -52,23 +49,11 @@ export class SlideshowService {
     }
 
     // Delete the image file
-    this.deleteImageFile(slide.imageUrl);
+    await removePicture(slide.imageUrl);
 
     return this.prisma.slideshow.update({
       where: { id },
       data: { isDeleted: true, isActive: false },
     });
-  }
-
-  /** Delete an uploaded image file from disk */
-  private async deleteImageFile(imageUrl: string) {
-    if (!imageUrl || !imageUrl.startsWith('/uploads/')) return;
-    try {
-      const filePath = join(__dirname, '..', '..', imageUrl);
-      await unlink(filePath);
-      this.logger.log(`Deleted image: ${imageUrl}`);
-    } catch {
-      // File may not exist, ignore
-    }
   }
 }

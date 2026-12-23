@@ -7,6 +7,7 @@ import { join } from 'path';
  * `nest build`). STORAGE_DIR overrides the default `<cwd>/storage`.
  *   storage/receipts      deposit receipts, private (served only through the API)
  *   storage/public/gold   gold prices page image, public at /uploads/gold
+ *   storage/public/slideshow, /blog   see uploads.ts
  */
 export function storageDir(): string {
   return process.env.STORAGE_DIR || join(process.cwd(), 'storage');
