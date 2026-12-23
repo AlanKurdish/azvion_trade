@@ -24,12 +24,35 @@ class LocalizedName {
       LocalizedName('${j['nameEn'] ?? ''}', _text(j['nameAr']), _text(j['nameCkb']));
 }
 
+/// A text the admin may write under a product, in any of the three languages.
+class ProductNote {
+  const ProductNote({this.en, this.ar, this.ckb});
+  final String? en;
+  final String? ar;
+  final String? ckb;
+
+  /// In [languageCode], or in a language the admin did write it in; null when there is none.
+  String? of(String languageCode) =>
+      switch (languageCode) {
+        'ar' => ar,
+        'ckb' || 'ku' => ckb,
+        _ => en,
+      } ??
+      en ??
+      ckb ??
+      ar;
+
+  factory ProductNote.fromJson(Map<String, dynamic> j) =>
+      ProductNote(en: _text(j['noteEn']), ar: _text(j['noteAr']), ckb: _text(j['noteCkb']));
+}
+
 class GoldPriceItem {
   GoldPriceItem({
     required this.id,
     required this.name,
     required this.price,
     required this.currency,
+    this.note = const ProductNote(),
     this.isLive = false,
     this.imageUrl,
     this.updatedAt,
@@ -40,6 +63,9 @@ class GoldPriceItem {
 
   /// What the price is in: the item's own currency (USD or IQD), or the page's when it has none.
   final String currency;
+
+  /// Shown under the price, e.g. that it follows the gold price.
+  final ProductNote note;
 
   /// The price follows the live gold or silver price right now; `gold:prices` brings the next ones.
   final bool isLive;
@@ -53,6 +79,7 @@ class GoldPriceItem {
         name: LocalizedName.fromJson(j),
         price: _num(j['price']),
         currency: _text(j['currency']) ?? pageCurrency,
+        note: ProductNote.fromJson(j),
         isLive: j['isLive'] == true,
         imageUrl: _text(j['imageUrl']),
         updatedAt: DateTime.tryParse('${j['updatedAt']}')?.toLocal(),

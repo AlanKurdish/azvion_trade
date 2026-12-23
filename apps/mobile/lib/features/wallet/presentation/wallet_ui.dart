@@ -1,16 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/wallet_models.dart';
 
 /// "$1,250.00": the balance is kept in dollars.
-String money(double v) {
-  final fixed = v.abs().toStringAsFixed(2);
-  final parts = fixed.split('.');
-  final whole = parts[0].replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
-  return '${v < 0 ? '-' : ''}\$$whole.${parts[1]}';
-}
+String money(double v) => '${v < 0 ? '-' : ''}\$${formatPrice(v.abs())}';
 
 /// "2026-12-06 14:05", in the phone's time zone.
 String shortDateTime(DateTime d) {

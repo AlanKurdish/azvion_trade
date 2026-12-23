@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../bloc/profile_bloc.dart';
+import '../widgets/account_section.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/config/app_config.dart';
@@ -10,7 +11,7 @@ import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../main.dart';
 import 'privacy_policy_page.dart';
-import '../../../wallet/presentation/wallet_page.dart';
+import '../../../dashboard/presentation/bloc/dashboard_bloc.dart';
 
 class ProfilePage extends StatelessWidget {
   const ProfilePage({super.key});
@@ -18,8 +19,11 @@ class ProfilePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    return BlocProvider(
-      create: (_) => sl<ProfileBloc>()..add(LoadProfile()),
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(create: (_) => sl<ProfileBloc>()..add(LoadProfile())),
+        BlocProvider(create: (_) => sl<DashboardBloc>()..add(LoadDashboard())),
+      ],
       child: Scaffold(
         body: SafeArea(
           bottom: false,
@@ -33,13 +37,18 @@ class ProfilePage extends StatelessWidget {
                       return const Center(child: CircularProgressIndicator());
                     }
                     if (state is ProfileLoaded || state is ProfileUpdated) {
-                      final profile = state is ProfileLoaded
-                          ? state.profile
-                          : (state as ProfileUpdated).profile;
+                      final profile = state is ProfileLoaded ? state.profile : (state as ProfileUpdated).profile;
                       return _ProfileContent(profile: profile);
                     }
                     if (state is ProfileError) {
-                      return EmptyState(icon: Icons.error_outline, title: state.message);
+                      return EmptyState(
+                        icon: Icons.cloud_off_outlined,
+                        title: t.tr('profileLoadFailed'),
+                        action: OutlinedButton(
+                          onPressed: () => context.read<ProfileBloc>().add(LoadProfile()),
+                          child: Text(t.tr('retry')),
+                        ),
+                      );
                     }
                     return const SizedBox();
                   },
@@ -53,9 +62,42 @@ class ProfilePage extends StatelessWidget {
   }
 }
 
-class _ProfileContent extends StatelessWidget {
+class _ProfileContent extends StatefulWidget {
   final Map<String, dynamic> profile;
   const _ProfileContent({required this.profile});
+
+  @override
+  State<_ProfileContent> createState() => _ProfileContentState();
+}
+
+class _ProfileContentState extends State<_ProfileContent> with WidgetsBindingObserver {
+  final _account = GlobalKey<AccountSectionState>();
+
+  Map<String, dynamic> get profile => widget.profile;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// A deposit may have been approved while the app was in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  Future<void> _reload() async {
+    context.read<ProfileBloc>().add(LoadProfile());
+    context.read<DashboardBloc>().add(LoadDashboard());
+    await _account.currentState?.loadCards();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -65,9 +107,8 @@ class _ProfileContent extends StatelessWidget {
     final lastName = profile['lastName'] ?? '';
     final fullName = '$firstName $lastName'.trim();
     final phone = profile['phone'] ?? '';
-    final balance = profile['balance']?['amount'];
-    final initials = (firstName.isNotEmpty ? firstName[0] : '') +
-        (lastName.isNotEmpty ? lastName[0] : '');
+    final balance = double.tryParse('${profile['balance']?['amount']}') ?? 0;
+    final initials = (firstName.isNotEmpty ? firstName[0] : '') + (lastName.isNotEmpty ? lastName[0] : '');
 
     // Gender and age are only present on accounts made with phone signup.
     final gender = profile['gender']?.toString().toLowerCase();
@@ -77,167 +118,130 @@ class _ProfileContent extends StatelessWidget {
       if (age != null) '${t.tr('age')} $age',
     ].join(' · ');
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        // Identity
-        AppCard(
-          child: Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: c.gold, shape: BoxShape.circle),
-                child: Text(
-                  initials.isNotEmpty ? initials.toUpperCase() : '?',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c.onGold),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      fullName.isNotEmpty ? fullName : t.tr('profile'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          phone,
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(fontSize: 14, color: c.muted),
-                        ),
-                        if (phone.isNotEmpty) StatusPill(label: t.tr('verified'), color: c.buy),
-                      ],
-                    ),
-                    if (details.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(details, style: TextStyle(fontSize: 13, color: c.muted)),
-                    ],
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: t.tr('editProfile'),
-                icon: Icon(Icons.edit_outlined, size: 20, color: c.goldText),
-                onPressed: () => _showEditSheet(context, profile),
-              ),
-            ],
-          ),
-        ),
-
-        // Balance
-        if (balance != null) ...[
-          const SizedBox(height: 12),
+    return RefreshIndicator(
+      color: c.gold,
+      onRefresh: _reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          // Identity
           AppCard(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WalletPage())),
             child: Row(
               children: [
                 Container(
-                  width: 44,
-                  height: 44,
+                  width: 56,
+                  height: 56,
                   alignment: Alignment.center,
-                  decoration: BoxDecoration(color: c.goldSoft, borderRadius: BorderRadius.circular(AppRadius.tile)),
-                  child: Icon(Icons.account_balance_wallet_outlined, color: c.goldText, size: 22),
+                  decoration: BoxDecoration(color: c.gold, shape: BoxShape.circle),
+                  child: Text(
+                    initials.isNotEmpty ? initials.toUpperCase() : '?',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c.onGold),
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(t.tr('balance'), style: TextStyle(fontSize: 13, color: c.muted)),
-                      const SizedBox(height: 2),
                       Text(
-                        '\$$balance',
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: c.text,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                        fullName.isNotEmpty ? fullName : t.tr('profile'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
                       ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            phone,
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(fontSize: 14, color: c.muted),
+                          ),
+                          if (phone.isNotEmpty) StatusPill(label: t.tr('verified'), color: c.buy),
+                        ],
+                      ),
+                      if (details.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(details, style: TextStyle(fontSize: 13, color: c.muted)),
+                      ],
                     ],
                   ),
                 ),
-                Text(t.tr('wallet'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.goldText)),
-                Icon(Icons.chevron_right_rounded, color: c.goldText),
+                IconButton(
+                  tooltip: t.tr('editProfile'),
+                  icon: Icon(Icons.edit_outlined, size: 20, color: c.goldText),
+                  onPressed: () => _showEditSheet(context, profile),
+                ),
               ],
             ),
           ),
-        ],
 
-        const SizedBox(height: 20),
-        SectionLabel(t.tr('settings')),
-        SettingsGroup(
-          children: [
-            const _ThemeRow(),
-            const _LanguageRow(),
-            SettingsRow(
-              icon: Icons.shield_outlined,
-              title: t.tr('privacyPolicy'),
-              onTap: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()));
-              },
-            ),
-            SettingsRow(
-              icon: Icons.info_outline,
-              title: t.tr('appVersion'),
-              value: appConfig.version,
-            ),
-          ],
-        ),
+          const SizedBox(height: 12),
+          AccountSection(key: _account, balance: balance),
 
-        const SizedBox(height: 20),
-
-        // Logout
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: c.sell,
-            side: BorderSide(color: c.sell.withValues(alpha: 0.45)),
-          ),
-          icon: const Icon(Icons.logout, size: 20),
-          label: Text(t.tr('logout')),
-          onPressed: () {
-            showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(t.tr('logout')),
-                content: Text(t.tr('logoutConfirm')),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    style: TextButton.styleFrom(foregroundColor: c.muted),
-                    child: Text(t.tr('cancel')),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      context.read<AuthBloc>().add(AuthLogoutRequested());
-                    },
-                    style: TextButton.styleFrom(foregroundColor: c.sell),
-                    child: Text(t.tr('logout')),
-                  ),
-                ],
+          const SizedBox(height: 20),
+          SectionLabel(t.tr('settings')),
+          SettingsGroup(
+            children: [
+              const _ThemeRow(),
+              const _LanguageRow(),
+              SettingsRow(
+                icon: Icons.shield_outlined,
+                title: t.tr('privacyPolicy'),
+                onTap: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()));
+                },
               ),
-            );
-          },
-        ),
+              SettingsRow(icon: Icons.info_outline, title: t.tr('appVersion'), value: appConfig.version),
+            ],
+          ),
 
-        const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
-        // Made by footer
-        const _MadeByFooter(),
-      ],
+          // Logout
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: c.sell,
+              side: BorderSide(color: c.sell.withValues(alpha: 0.45)),
+            ),
+            icon: const Icon(Icons.logout, size: 20),
+            label: Text(t.tr('logout')),
+            onPressed: () {
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(t.tr('logout')),
+                  content: Text(t.tr('logoutConfirm')),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: TextButton.styleFrom(foregroundColor: c.muted),
+                      child: Text(t.tr('cancel')),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        context.read<AuthBloc>().add(AuthLogoutRequested());
+                      },
+                      style: TextButton.styleFrom(foregroundColor: c.sell),
+                      child: Text(t.tr('logout')),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+
+          const SizedBox(height: 24),
+
+          // Made by footer
+          const _MadeByFooter(),
+        ],
+      ),
     );
   }
 
@@ -256,7 +260,10 @@ class _ProfileContent extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(t.tr('editProfile'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text)),
+            Text(
+              t.tr('editProfile'),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text),
+            ),
             const SizedBox(height: 20),
             FieldLabel(
               label: t.tr('firstName'),
@@ -271,19 +278,15 @@ class _ProfileContent extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: Text(t.tr('cancel')),
-                  ),
+                  child: OutlinedButton(onPressed: () => Navigator.pop(ctx), child: Text(t.tr('cancel'))),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     onPressed: () {
-                      context.read<ProfileBloc>().add(UpdateProfile(
-                        firstName: firstNameCtrl.text.trim(),
-                        lastName: lastNameCtrl.text.trim(),
-                      ));
+                      context.read<ProfileBloc>().add(
+                        UpdateProfile(firstName: firstNameCtrl.text.trim(), lastName: lastNameCtrl.text.trim()),
+                      );
                       Navigator.pop(ctx);
                     },
                     child: Text(t.tr('save')),
@@ -380,10 +383,7 @@ class _MadeByFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return GestureDetector(
-      onTap: () => launchUrl(
-        Uri.parse('https://www.eaaktech.com'),
-        mode: LaunchMode.externalApplication,
-      ),
+      onTap: () => launchUrl(Uri.parse('https://www.eaaktech.com'), mode: LaunchMode.externalApplication),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
         child: Row(

@@ -410,7 +410,7 @@ export class TradesService {
         where.closedAt.lte = to;
       }
     }
-    const [closed, total] = await Promise.all([
+    const [closed, total, pnl] = await Promise.all([
       this.prisma.trade.findMany({
         where,
         include: {
@@ -423,6 +423,7 @@ export class TradesService {
         orderBy: { closedAt: 'desc' },
       }),
       this.prisma.trade.count({ where }),
+      this.prisma.trade.aggregate({ where, _sum: { profitLoss: true } }),
     ]);
     // The app shows customerClosePrice as it is, so never leave the raw MT5 price as the only one.
     const trades = closed.map((trade) => {
@@ -434,7 +435,7 @@ export class TradesService {
         customerClosePrice: stored ? trade.customerClosePrice : this.missingClosePrice(trade),
       };
     });
-    return { trades, total, page, limit };
+    return { trades, total, page, limit, totalPnl: Number(pnl._sum.profitLoss ?? 0) };
   }
 
   async getDashboard(userId: string) {

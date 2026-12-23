@@ -7,10 +7,10 @@ import 'trade_detail_page.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/price_format.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
-import '../../../gold_prices/presentation/gold_prices_page.dart';
 
 class SymbolsPage extends StatefulWidget {
   const SymbolsPage({super.key});
@@ -98,6 +98,9 @@ class _SymbolsPageState extends State<SymbolsPage> {
     return symbols.where((s) => s['categoryId'] == _selectedCategoryId).toList();
   }
 
+  /// At least one pair can be traded now (MT5 trade mode 4).
+  bool get _marketOpen => _livePrices.values.any((p) => ((p['tradeMode'] as num?)?.toInt() ?? 4) == 4);
+
   bool get _isLoggedIn {
     try {
       final authState = context.read<AuthBloc>().state;
@@ -122,19 +125,14 @@ class _SymbolsPageState extends State<SymbolsPage> {
             children: [
               PageHeader(
                 title: t.tr('markets'),
-                // Prices are streaming once the first tick has arrived.
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_livePrices.isNotEmpty) StatusPill(label: t.tr('live'), color: c.buy, dot: true),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: t.tr('goldPrices'),
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldPricesPage())),
-                      icon: Icon(Icons.diamond_outlined, color: c.goldText),
-                    ),
-                  ],
-                ),
+                // Known once the first price has arrived.
+                trailing: _livePrices.isEmpty
+                    ? null
+                    : StatusPill(
+                        label: t.tr(_marketOpen ? 'marketOpen' : 'marketClosed'),
+                        color: _marketOpen ? c.buy : c.sell,
+                        dot: true,
+                      ),
               ),
               Expanded(child: _buildBody(t, langCode)),
             ],
@@ -306,15 +304,6 @@ class _SymbolCard extends StatelessWidget {
     return double.tryParse((symbol['commission'] ?? 0).toString()) ?? 0;
   }
 
-  /// Smart decimal formatting based on price magnitude
-  String formatPrice(double price) {
-    if (price == 0) return '0';
-    if (price >= 1000) return price.toStringAsFixed(2);    // Gold, indices
-    if (price >= 10) return price.toStringAsFixed(3);       // Silver, oil
-    if (price >= 1) return price.toStringAsFixed(4);        // EUR/USD etc.
-    return price.toStringAsFixed(5);                         // Micro prices
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
@@ -427,9 +416,11 @@ class _SymbolCard extends StatelessWidget {
                     decoration: BoxDecoration(color: c.warning, shape: BoxShape.circle),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    t.tr('waitingPrice'),
-                    style: TextStyle(color: c.muted, fontSize: 12.5),
+                  Flexible(
+                    child: Text(
+                      t.tr('waitingPrice'),
+                      style: TextStyle(color: c.muted, fontSize: 12.5),
+                    ),
                   ),
                 ],
               ),

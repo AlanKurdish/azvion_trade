@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Activity, ChevronDown, ChevronUp, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  emptyPricing, formatPrice, knownCurrency, parsePrice, pricingBody, pricingProblem,
-  type GoldGroup, type GoldItem, type ItemCurrency, type PriceMode, type PricingBody, type PricingDraft,
+  emptyNote, emptyPricing, formatPrice, knownCurrency, noteIn, parsePrice, pricingBody, pricingProblem,
+  type GoldGroup, type GoldItem, type GoldLang, type ItemCurrency, type NoteDraft, type PriceMode, type PricingBody, type PricingDraft,
 } from '../../lib/gold';
 import type { LiveQuotes } from '../../lib/liveQuotes';
 import LiveDot from '../price/LiveDot';
 import PricingFields from '../price/PricingFields';
 import Toggle from '../Toggle';
+import NoteFields from './NoteFields';
 
 export interface NewItemValues {
   nameEn: string;
@@ -16,6 +17,7 @@ export interface NewItemValues {
   nameCkb: string;
   pricing: PricingBody;
   currency: ItemCurrency;
+  note: NoteDraft;
 }
 
 interface Props {
@@ -55,15 +57,16 @@ const smallInput = 'w-full px-3 py-2 bg-[#0f172a] border border-[#334155] rounde
 
 export default function GoldGroupCard(props: Props) {
   const { group, index, groupCount, groups, pageCurrency, quotes, drafts, busy } = props;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [newItem, setNewItem] = useState(emptyNames);
+  /** Null while its fields are not open. */
+  const [note, setNote] = useState<NoteDraft | null>(null);
   const [pricingDraft, setPricing] = useState<PricingDraft>(emptyPricing);
   const pricing = { ...pricingDraft, currency: pricingDraft.currency ?? knownCurrency(pageCurrency) };
   const [addError, setAddError] = useState('');
   const [adding, setAdding] = useState(false);
 
   const otherGroups = groups.filter((g) => g.id !== group.id);
-  const unitLabel = t(`goldPrices.units.${group.unit}`);
 
   const addItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,10 +77,11 @@ export default function GoldGroupCard(props: Props) {
     if (!pricing.currency) return setAddError(t('goldPrices.chooseCurrency'));
     setAdding(true);
     setAddError('');
-    const err = await props.onAddItem({ nameEn, nameAr: newItem.nameAr.trim(), nameCkb: newItem.nameCkb.trim(), pricing: priced.body, currency: pricing.currency });
+    const err = await props.onAddItem({ nameEn, nameAr: newItem.nameAr.trim(), nameCkb: newItem.nameCkb.trim(), pricing: priced.body, currency: pricing.currency, note: note ?? emptyNote });
     setAdding(false);
     if (err) return setAddError(err);
     setNewItem(emptyNames);
+    setNote(null);
     // The next item is likely priced the same way.
     setPricing((p) => ({ ...emptyPricing, mode: p.mode, pair: p.pair, currency: p.currency }));
   };
@@ -90,9 +94,6 @@ export default function GoldGroupCard(props: Props) {
         <div className="flex-1 min-w-[12rem]">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold text-lg">{group.nameEn}</h3>
-            <span className="px-2 py-0.5 rounded text-xs bg-[#D4AF37]/10 text-[#D4AF37]">
-              {t('goldPrices.perUnit', { unit: unitLabel })}
-            </span>
             {!group.isActive && (
               <span className="px-2 py-0.5 rounded text-xs bg-red-500/20 text-red-400">{t('goldPrices.hidden')}</span>
             )}
@@ -135,6 +136,7 @@ export default function GoldGroupCard(props: Props) {
           const parsed = draft === undefined ? item.price : parsePrice(draft);
           const invalid = parsed === null;
           const changed = draft !== undefined && parsed !== item.price;
+          const itemNote = noteIn(item, i18n.language as GoldLang);
           return (
             <div key={item.id} className={`flex flex-wrap items-center gap-3 px-5 py-3 ${item.isActive ? '' : 'opacity-60'}`}>
               {/* Picture for the app's card */}
@@ -179,6 +181,7 @@ export default function GoldGroupCard(props: Props) {
                   {item.nameAr && <span dir="rtl">{item.nameAr}</span>}
                   {item.nameCkb && <span dir="rtl">{item.nameCkb}</span>}
                 </p>
+                {itemNote && <p dir="auto" className="text-xs text-gray-500 mt-0.5 line-clamp-1" title={itemNote}>{itemNote}</p>}
               </div>
 
               {item.priceMode === 'FORMULA' ? (
@@ -321,6 +324,15 @@ export default function GoldGroupCard(props: Props) {
           >
             <Plus size={16} /> {t('goldPrices.addItem')}
           </button>
+        </div>
+        <div className="mt-3">
+          {note ? (
+            <NoteFields value={note} onChange={setNote} />
+          ) : (
+            <button type="button" onClick={() => setNote(emptyNote)} className="flex items-center gap-1 text-xs text-gray-400 hover:text-[#D4AF37]">
+              <Plus size={14} /> {t('goldPrices.addNote')}
+            </button>
+          )}
         </div>
         {addError && <p className="text-red-400 text-xs mt-2">{addError}</p>}
       </form>

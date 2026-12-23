@@ -16,6 +16,8 @@ import '../../features/profile/data/profile_datasource.dart';
 import '../../features/profile/presentation/bloc/profile_bloc.dart';
 import '../../features/wallet/data/wallet_datasource.dart';
 import '../../features/gold_prices/data/gold_prices_datasource.dart';
+import '../../features/gold_prices/data/product_prefs.dart';
+import '../../features/gold_prices/data/slides_datasource.dart';
 
 final sl = GetIt.instance;
 
@@ -50,7 +52,11 @@ void initDependencies() {
   sl.registerLazySingleton(() => ProfileDatasource(sl<ApiClient>()));
   sl.registerFactory(() => ProfileBloc(sl<ProfileDatasource>(), sl<WebSocketClient>()));
 
-  // Wallet and gold prices
+  // Wallet
   sl.registerLazySingleton(() => WalletDatasource(sl<ApiClient>()));
+
+  // Home: the slideshow and the products
+  sl.registerLazySingleton(() => SlidesDatasource(sl<ApiClient>()));
   sl.registerLazySingleton(() => GoldPricesDatasource(sl<ApiClient>()));
+  sl.registerLazySingleton(() => ProductPrefs());
 }

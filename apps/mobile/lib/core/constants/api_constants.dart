@@ -11,6 +11,9 @@ class ApiConstants {
   static String get baseUrl => '$_baseHost/api';
   static String get wsUrl => '$_baseHost/ws';
 
+  /// The full address of a file the server gives as /uploads/...
+  static String absoluteUrl(String url) => url.startsWith('http') ? url : '$_baseHost$url';
+
   // Auth
   static const String login = '/auth/login';
   static const String refresh = '/auth/refresh';

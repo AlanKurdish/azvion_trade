@@ -27,6 +27,9 @@ export type PriceMode = (typeof PRICE_MODES)[number];
 export const ITEM_CURRENCIES = ['USD', 'IQD'] as const;
 export type ItemCurrency = (typeof ITEM_CURRENCIES)[number];
 
+/** As long as the columns `note_en`, `note_ar` and `note_ckb`. */
+const NOTE_MAX_LENGTH = 300;
+
 export const GOLD_UNITS = ['GRAM', 'MITHQAL', 'OUNCE', 'KG', 'PIECE'] as const;
 
 const trim = ({ value }: { value: unknown }) =>
@@ -121,6 +124,25 @@ export class CreateItemDto {
   @IsOptional()
   @IsIn(ITEM_CURRENCIES)
   currency?: ItemCurrency | null;
+
+  /** Text shown under the product; empty or null removes it. */
+  @Transform(emptyToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(NOTE_MAX_LENGTH)
+  noteEn?: string | null;
+
+  @Transform(emptyToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(NOTE_MAX_LENGTH)
+  noteAr?: string | null;
+
+  @Transform(emptyToNull)
+  @IsOptional()
+  @IsString()
+  @MaxLength(NOTE_MAX_LENGTH)
+  noteCkb?: string | null;
 
   /** Product picture from POST /gold-prices/image; empty or null removes it. */
   @Transform(emptyToNull)

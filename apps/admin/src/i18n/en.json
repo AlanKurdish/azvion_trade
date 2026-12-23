@@ -664,7 +664,7 @@
 
   "goldPrices": {
     "title": "Gold Prices",
-    "subtitle": "One picture at the top and, below it, your items in groups. Each item has a fixed price, or a formula that follows the live gold or silver price. Hidden groups and items are not shown in the app.",
+    "subtitle": "The app's Home page: the slideshow at the top and, below it, your products in groups. Each product has a fixed price, or a formula that follows the live gold or silver price. Hidden groups and products are not shown in the app.",
     "lastUpdated": "Prices last updated {{date}}",
     "neverUpdated": "No prices yet",
     "loadFailed": "Could not load the gold prices",
@@ -680,7 +680,6 @@
     "hidden": "Hidden",
     "noArName": "no Arabic name",
     "noCkbName": "no Kurdish name",
-    "perUnit": "per {{unit}}",
     "units": {
       "GRAM": "gram",
       "MITHQAL": "mithqal",
@@ -688,8 +687,8 @@
       "KG": "kilogram",
       "PIECE": "piece"
     },
-    "unit": "Prices are per",
-    "unitHelp": "Every price in this group is for one of this unit.",
+    "unit": "Sold per",
+    "unitHelp": "For you only: the app does not write it. A product without a picture gets a drawn coin for pieces and a drawn bar for the others.",
     "price": "Price",
     "addItemTitle": "Add a price",
     "addItem": "Add",
@@ -716,12 +715,12 @@
     "savePricesCount": "Save prices ({{count}})",
     "pricesSaved": "Prices saved ({{count}})",
     "pictureTitle": "Page picture",
-    "noPicture": "No picture: the app shows a plain gold banner",
+    "noPicture": "No picture",
     "uploadPicture": "Upload picture",
     "replacePicture": "Replace picture",
     "removePicture": "Remove",
     "confirmRemoveImage": "Remove the picture from the page?",
-    "pictureHint": "JPG, PNG or WebP, up to 5 MB. Drop a file on the box or use the button.",
+    "pictureHint": "Shown at the top of Home only when the slideshow has no slides. JPG, PNG or WebP, up to 5 MB. Drop a file on the box or use the button.",
     "imageType": "The picture must be JPG, PNG or WebP",
     "imageTooLarge": "The picture is larger than 5 MB",
     "currency": "Page currency",
@@ -738,7 +737,6 @@
     "cancel": "Cancel",
     "close": "Close",
     "preview": "In the app",
-    "previewTitle": "Gold Prices",
     "previewEmpty": "No prices to show",
     "previewNote": "Shows the saved items, with live prices moving. Hidden groups and items, and groups with nothing to show, are left out.",
     "itemPicture": "Picture",
@@ -748,10 +746,18 @@
     "confirmRemoveItemPicture": "Remove the picture of {{name}}?",
     "itemPictureHint": "Each price can have a picture for its card in the app. Click the square next to a price. JPG, PNG or WebP, up to 5 MB.",
     "previewAll": "All",
+    "previewTitle": "Products",
     "editItemPricing": "Change the formula",
     "makeLive": "Make this price follow gold or silver",
     "notLive": "No live price from MetaTrader right now: the app keeps showing the last price.",
-    "noPriceYet": "Waiting for the first price; not shown in the app yet"
+    "noPriceYet": "Waiting for the first price; not shown in the app yet",
+    "note": "Text under the product (optional)",
+    "noteHelp": "The app shows it under the price, e.g. \"Jewellery price based on the current gold price\". Where a language is empty, the app shows one that you wrote.",
+    "addNote": "Write a text under the product",
+    "english": "English",
+    "arabic": "Arabic",
+    "kurdish": "Kurdish",
+    "columns": "{{count}} in a row"
   },
 
   "priceFormula": {

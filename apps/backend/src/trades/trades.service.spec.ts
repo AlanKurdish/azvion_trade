@@ -138,8 +138,10 @@ describe('TradesService close prices', () => {
   let trade: any;
   let mt: { getPrice: jest.Mock; closePosition: jest.Mock };
   let service: TradesService;
+  let aggregate: jest.Mock;
 
   beforeEach(() => {
+    aggregate = jest.fn().mockResolvedValue({ _sum: { profitLoss: null } });
     // One gram of gold, bought with a $25 fee while an ounce was 4700.00 / 4700.50.
     trade = {
       id: 't1', userId: 'u', symbolId: 's', status: 'OPEN', mtOrderId: '777',
@@ -157,6 +159,7 @@ describe('TradesService close prices', () => {
         findUnique: async () => trade,
         findMany: async () => [trade],
         count: async () => 1,
+        aggregate,
         update: async ({ data }: any) => Object.assign(trade, data),
       },
       balance: { update: async () => ({}), findUnique: async () => ({ amount: D(0) }) },
@@ -212,6 +215,19 @@ describe('TradesService close prices', () => {
       const { trades } = await service.getTradeHistory('u');
       expect(trades).toHaveLength(1);
     });
+  });
+
+  it('the history adds up the profit of the days that were asked for', async () => {
+    aggregate.mockResolvedValue({ _sum: { profitLoss: D('-24.6') } });
+    const history = await service.getTradeHistory('u', 1, 20, '2026-12-01', '2026-12-20');
+    expect(history.totalPnl).toBe(-24.6);
+    const { where } = aggregate.mock.calls[0][0];
+    expect(where).toMatchObject({ userId: 'u', status: 'CLOSED' });
+    expect(where.closedAt.gte).toEqual(new Date('2026-12-01'));
+    expect(where.closedAt.lte.getTime()).toBeGreaterThan(new Date('2026-12-20').getTime());
+
+    aggregate.mockResolvedValue({ _sum: { profitLoss: null } });
+    expect((await service.getTradeHistory('u')).totalPnl).toBe(0);
   });
 
   describe('in the history', () => {

@@ -415,6 +415,10 @@ model GoldPriceItem {
   formula   String?  @db.VarChar(500)
   /// USD or IQD: what `price` is in. Null (saved before this choice): the page's currency.
   currency  String?  @db.VarChar(3)
+  /// Optional text shown under the product, e.g. that its price follows the gold price.
+  noteEn    String?  @map("note_en") @db.VarChar(300)
+  noteAr    String?  @map("note_ar") @db.VarChar(300)
+  noteCkb   String?  @map("note_ckb") @db.VarChar(300)
   /// Optional product picture, uploaded through POST /gold-prices/image.
   imageUrl  String?  @map("image_url") @db.VarChar(191)
   order     Int      @default(0)

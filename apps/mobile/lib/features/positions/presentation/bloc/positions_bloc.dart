@@ -58,16 +58,15 @@ class OpenPositionsLoaded extends PositionsState {
   });
 
   OpenPositionsLoaded copyWith({
-    List<dynamic>? positions,
     Map<String, Map<String, dynamic>>? livePnl,
     Map<String, Map<String, dynamic>>? livePrices,
-    String? closingTradeId,
+    String? Function()? closingTradeId,
   }) {
     return OpenPositionsLoaded(
-      positions: positions ?? this.positions,
+      positions: positions,
       livePnl: livePnl ?? this.livePnl,
       livePrices: livePrices ?? this.livePrices,
-      closingTradeId: closingTradeId,
+      closingTradeId: closingTradeId == null ? this.closingTradeId : closingTradeId(),
     );
   }
 
@@ -79,12 +78,14 @@ class HistoryLoaded extends PositionsState {
   final List<dynamic> trades;
   final int total;
   final int page;
-  final Map<String, dynamic> stats;
 
-  HistoryLoaded({required this.trades, required this.total, required this.page, this.stats = const {}});
+  /// The profit or loss of all the trades in the chosen days, not only of the ones loaded.
+  final double totalPnl;
+
+  HistoryLoaded({required this.trades, required this.total, required this.page, required this.totalPnl});
 
   @override
-  List<Object?> get props => [trades, total, page, stats];
+  List<Object?> get props => [trades, total, page, totalPnl];
 }
 
 class PositionsError extends PositionsState {
@@ -105,6 +106,9 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
 
   /// The history the user is looking at; null while the open trades are shown.
   LoadHistory? _history;
+
+  /// Kept here as well as in the state, for when the open trades are loaded again.
+  String? _closingTradeId;
 
   PositionsBloc(this._datasource, this._wsClient) : super(PositionsInitial()) {
     on<LoadOpenPositions>(_onLoadOpen);
@@ -164,6 +168,7 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
         positions: positions,
         livePnl: Map.from(existingPnl),
         livePrices: Map.from(existingPrices),
+        closingTradeId: _closingTradeId,
       ));
     } catch (e) {
       if (_history != null) return;
@@ -176,22 +181,19 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
     _history = event;
     if (!again) emit(PositionsLoading());
     try {
-      final results = await Future.wait([
-        _datasource.getHistory(
-          page: event.page,
-          fromDate: event.fromDate,
-          toDate: event.toDate,
-        ),
-        _datasource.getStats(),
-      ]);
+      final data = await _datasource.getHistory(
+        page: event.page,
+        fromDate: event.fromDate,
+        toDate: event.toDate,
+      );
+      // An older server only knows the total of every day.
+      final totalPnl = data['totalPnl'] ?? (await _datasource.getStats())['totalPnl'];
       if (!identical(_history, event)) return; // Something else is shown by now.
-      final data = results[0];
-      final stats = results[1];
       emit(HistoryLoaded(
         trades: (data['trades'] as List?) ?? [],
         total: (data['total'] as int?) ?? 0,
         page: (data['page'] as int?) ?? 1,
-        stats: stats,
+        totalPnl: (totalPnl as num?)?.toDouble() ?? 0,
       ));
     } catch (e) {
       if (!identical(_history, event)) return;
@@ -200,18 +202,20 @@ class PositionsBloc extends Bloc<PositionsEvent, PositionsState> {
   }
 
   Future<void> _onClose(ClosePositionRequested event, Emitter<PositionsState> emit) async {
-    if (state is OpenPositionsLoaded) {
-      final s = state as OpenPositionsLoaded;
-      emit(s.copyWith(closingTradeId: event.tradeId));
-      try {
-        await _datasource.closeTrade(event.tradeId);
-        // Unsubscribe from closed trade
-        _wsClient.unsubscribeTrade(event.tradeId);
-        _subscribedTradeIds.remove(event.tradeId);
-        _reload();
-      } catch (e) {
-        if (_history == null) emit(s.copyWith(closingTradeId: null));
-      }
+    final before = state;
+    if (before is! OpenPositionsLoaded || _closingTradeId != null) return;
+    emit(before.copyWith(closingTradeId: () => _closingTradeId = event.tradeId));
+    try {
+      await _datasource.closeTrade(event.tradeId);
+      _closingTradeId = null;
+      // Unsubscribe from closed trade
+      _wsClient.unsubscribeTrade(event.tradeId);
+      _subscribedTradeIds.remove(event.tradeId);
+      _reload();
+    } catch (e) {
+      _closingTradeId = null;
+      final now = state;
+      if (now is OpenPositionsLoaded) emit(now.copyWith(closingTradeId: () => null));
     }
   }
 

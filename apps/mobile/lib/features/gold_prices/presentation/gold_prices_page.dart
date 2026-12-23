@@ -6,19 +6,14 @@ import '../../../core/di/injection.dart';
 import '../../../core/network/api_errors.dart';
 import '../../../core/network/websocket_client.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/gold_price_board.dart';
 import '../data/gold_prices_datasource.dart';
-
-/// "1,250,000" or "85.50": whole prices without decimals.
-String formatGoldPrice(double v) {
-  final whole = v == v.roundToDouble();
-  final fixed = v.toStringAsFixed(whole ? 0 : 2);
-  final parts = fixed.split('.');
-  final grouped = parts[0].replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
-  return parts.length > 1 ? '$grouped.${parts[1]}' : grouped;
-}
+import '../data/product_prefs.dart';
+import '../data/slides_datasource.dart';
+import 'slideshow.dart';
 
 /// "21K" from a group name such as "Gold 21K", stamped on the drawn bar when a price has no picture.
 String? karatOf(String name) {
@@ -28,15 +23,13 @@ String? karatOf(String name) {
   return m == null ? null : '${m.group(1)}K';
 }
 
-/// "1 price", "2 prices"; Arabic has its own words for one, two and eleven or more.
+/// "1 product", "2 products"; Arabic has its own words for one, two and eleven or more.
 String _countText(AppLocalizations t, int n) => switch (n) {
   1 => t.tr('goldItemsCountOne'),
   2 => t.tr('goldItemsCountTwo'),
   >= 11 => t.tr('goldItemsCountMany', args: {'n': '$n'}),
   _ => t.tr('goldItemsCount', args: {'n': '$n'}),
 };
-
-String _absolute(String url) => url.startsWith('http') ? url : '${ApiConstants.host}$url';
 
 String _updatedText(AppLocalizations t, DateTime at) {
   final d = DateTime.now().difference(at);
@@ -49,11 +42,16 @@ String _updatedText(AppLocalizations t, DateTime at) {
 
 DateTime? _later(DateTime? a, DateTime? b) => a == null || (b != null && b.isAfter(a)) ? b : a;
 
-/// The admin's picture on top, a bar of group tabs, then every price as a product card.
+/// A product and the group it is in.
+typedef _Product = (GoldPriceGroup, GoldPriceItem);
+
+/// The landing page: the slideshow on top, then every product with its price in a grid.
 class GoldPricesPage extends StatefulWidget {
-  const GoldPricesPage({super.key, this.datasource, this.events});
+  const GoldPricesPage({super.key, this.datasource, this.slides, this.prefs, this.events});
 
   final GoldPricesDatasource? datasource;
+  final SlidesDatasource? slides;
+  final ProductPrefs? prefs;
 
   /// The server's events by name; the app's own connection when left out.
   final Stream<dynamic> Function(String event)? events;
@@ -64,44 +62,62 @@ class GoldPricesPage extends StatefulWidget {
 
 class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObserver {
   late final GoldPricesDatasource _data = widget.datasource ?? sl<GoldPricesDatasource>();
+  late final SlidesDatasource _slidesData = widget.slides ?? sl<SlidesDatasource>();
+  late final ProductPrefs _prefs = widget.prefs ?? sl<ProductPrefs>();
   final _board = GoldPriceBoard();
   final _subs = <StreamSubscription<dynamic>>[];
   GoldPricesData? _page;
   Object? _error;
   bool _loading = true;
 
+  /// Null until the first answer, whose place is kept free.
+  List<Slide>? _slides;
+
+  /// Pictures of the top that the server does not have. They are tried again, unseen, at every refresh.
+  final _missing = <String>{};
+  int _online = 0;
+
   /// The selected group tab; null shows every group.
   String? _groupId;
+  bool _onlyFavorites = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
-    final events = widget.events ?? (sl.isRegistered<WebSocketClient>() ? sl<WebSocketClient>().on : null);
-    if (events != null) {
-      _subs.add(events('gold:updated').listen((_) => _load()));
-      _subs.add(events('gold:prices').listen(_board.receive));
-      // Changes made while the connection was down were not heard.
-      _subs.add(events('connected').listen((_) => _load()));
-    }
+    _prefs.addListener(_prefsChanged);
+    _loadAll();
+    final events = widget.events ?? sl<WebSocketClient>().on;
+    _subs.add(events('gold:updated').listen((_) => _load()));
+    _subs.add(events('gold:prices').listen(_board.receive));
+    // Changes made while the connection was down were not heard.
+    _subs.add(events('connected').listen((_) => _loadAll()));
+    _subs.add(events('online:count').listen((data) {
+      final count = data is Map ? data['count'] : null;
+      if (count is num) setState(() => _online = count.toInt());
+    }));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Changes made while the app was in the background were not heard.
-    if (state == AppLifecycleState.resumed) _load();
+    if (state == AppLifecycleState.resumed) _loadAll();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _prefs.removeListener(_prefsChanged);
     for (final sub in _subs) {
       sub.cancel();
     }
     _board.dispose();
     super.dispose();
   }
+
+  void _prefsChanged() => setState(() {});
+
+  Future<void> _loadAll() => Future.wait([_load(), _loadSlides()]);
 
   Future<void> _load() async {
     try {
@@ -124,128 +140,226 @@ class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObse
     }
   }
 
+  void _pictureMissing(String url) {
+    if (mounted && _missing.add(url)) setState(() {});
+  }
+
+  void _retryMissing() {
+    for (final url in _missing.toList()) {
+      var failed = false;
+      precacheImage(NetworkImage(ApiConstants.absoluteUrl(url)), context, onError: (_, __) => failed = true).then((_) {
+        if (mounted && !failed) setState(() => _missing.remove(url));
+      });
+    }
+  }
+
+  Future<void> _loadSlides() async {
+    List<Slide>? slides;
+    try {
+      slides = await _slidesData.load();
+    } catch (e) {
+      debugPrint('The slideshow could not be loaded: $e'); // the products matter more
+    }
+    if (!mounted) return;
+    setState(() => _slides = slides ?? _slides ?? const []);
+    _retryMissing();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = context.colors;
-    final page = _page;
-    if (_loading || page == null) {
-      return Scaffold(
-        appBar: AppBar(title: Text(t.tr('goldPrices'))),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : EmptyState(
-                icon: Icons.cloud_off_outlined,
-                title: t.tr('goldLoadFailed'),
-                message: _error == null ? null : apiErrorText(t, _error!),
-                action: OutlinedButton(
-                  onPressed: () {
-                    setState(() => _loading = true);
-                    _load();
-                  },
-                  child: Text(t.tr('retry')),
-                ),
-              ),
-      );
-    }
-
-    final lang = Localizations.localeOf(context).languageCode;
-    final media = MediaQuery.of(context);
-    final shown = _groupId == null ? page.groups : page.groups.where((g) => g.id == _groupId).toList();
-
-    // Grid geometry: two columns on phones, more on wider screens. Cards are tall:
-    // the picture fills them and the text sits on the lower part, which grows with
-    // the user's text size so names and prices never clip.
-    const side = 16.0, gap = 12.0;
-    final usable = media.size.width - side * 2;
-    final columns = usable >= 840 ? 4 : (usable >= 560 ? 3 : 2);
-    final tileWidth = (usable - gap * (columns - 1)) / columns;
-    final textFactor = (media.textScaler.scale(10) / 10).clamp(1.0, 1.8);
-    final tileHeight = math.max(tileWidth * 1.32, tileWidth * 0.6 + 112 * textFactor);
-    // Wide enough for a landscape photo to still cover the tall card sharply.
-    final cacheWidth = (math.max(tileWidth, tileHeight * 1.5) * media.devicePixelRatio).round();
-
     return Scaffold(
-      body: RefreshIndicator(
-        color: c.gold,
-        edgeOffset: media.padding.top + kToolbarHeight,
-        onRefresh: _load,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverAppBar(
-              pinned: true,
-              stretch: true,
-              expandedHeight: 230,
-              // Collapsed, the bar keeps a white title: it stays dark in light mode too.
-              backgroundColor: Theme.of(context).brightness == Brightness.dark ? c.surface : const Color(0xFF1C1810),
-              foregroundColor: Colors.white,
-              iconTheme: const IconThemeData(color: Colors.white),
-              flexibleSpace: _Hero(page: page, board: _board),
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          color: context.colors.gold,
+          onRefresh: _loadAll,
+          child: LayoutBuilder(
+            builder: (context, box) => CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [_slideshow(context, box), ..._products(context, box.maxWidth)],
             ),
-            if (page.groups.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: EmptyState(
-                  icon: Icons.diamond_outlined,
-                  title: t.tr('goldNoPrices'),
-                  message: t.tr('goldNoPricesHint'),
-                ),
-              )
-            else ...[
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: _TabsHeader(
-                  background: c.ground,
-                  border: c.border,
-                  child: _GroupTabs(
-                    groups: page.groups,
-                    selected: _groupId,
-                    lang: lang,
-                    onSelect: (id) => setState(() => _groupId = id),
-                  ),
-                ),
-              ),
-              for (final group in shown) ...[
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(side, 18, side, 12),
-                  sliver: SliverToBoxAdapter(
-                    child: _SectionHeader(group: group, lang: lang),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: side),
-                  sliver: SliverGrid(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      mainAxisSpacing: gap,
-                      crossAxisSpacing: gap,
-                      mainAxisExtent: tileHeight,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, i) => _ProductCard(
-                        key: ValueKey('goldCard_${group.items[i].id}'),
-                        item: group.items[i],
-                        group: group,
-                        board: _board,
-                        lang: lang,
-                        cacheWidth: cacheWidth,
-                        onTap: () => _showDetail(context, group.items[i], group),
-                      ),
-                      childCount: group.items.length,
-                    ),
-                  ),
-                ),
-              ],
-              SliverToBoxAdapter(child: SizedBox(height: 28 + media.padding.bottom)),
-            ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  void _showDetail(BuildContext context, GoldPriceItem item, GoldPriceGroup group) {
+  /// The slides that have their picture, else the page picture; null while they are on their way.
+  List<Slide>? get _top {
+    final slides = _slides?.where((s) => !_missing.contains(s.imageUrl)).toList();
+    final picture = _page?.imageUrl;
+    if (slides == null || slides.isNotEmpty || picture == null || _missing.contains(picture)) return slides;
+    return [Slide(imageUrl: picture)];
+  }
+
+  /// As wide as a banner is usually made (16:9); no gap when there is nothing to show.
+  Widget _slideshow(BuildContext context, BoxConstraints box) {
+    final c = context.colors;
+    final height = math.min(((box.maxWidth - 24) * 9 / 16).clamp(150.0, 340.0), math.max(150.0, box.maxHeight * 0.5));
+    final slides = _top;
+    if (slides != null && slides.isEmpty) return const SliverToBoxAdapter(child: SizedBox(height: 4));
+    return SliverPadding(
+      padding: const EdgeInsets.only(top: 10),
+      sliver: SliverToBoxAdapter(
+        child: slides == null
+            ? Container(
+                height: height,
+                margin: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(color: c.raised, borderRadius: BorderRadius.circular(AppRadius.hero)),
+              )
+            : HomeSlideshow(
+                key: ValueKey(slides.map((s) => s.imageUrl).join(' ')),
+                slides: slides,
+                height: height,
+                onMissing: _pictureMissing,
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _products(BuildContext context, double width) {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
+    final page = _page;
+    if (page == null || page.groups.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : page == null
+              ? EmptyState(
+                  icon: Icons.cloud_off_outlined,
+                  title: t.tr('goldLoadFailed'),
+                  message: _error == null ? null : apiErrorText(t, _error!),
+                  action: OutlinedButton(
+                    onPressed: () {
+                      setState(() => _loading = true);
+                      _loadAll();
+                    },
+                    child: Text(t.tr('retry')),
+                  ),
+                )
+              : EmptyState(
+                  icon: Icons.diamond_outlined,
+                  title: t.tr('goldNoPrices'),
+                  message: t.tr('goldNoPricesHint'),
+                ),
+        ),
+      ];
+    }
+
+    final lang = Localizations.localeOf(context).languageCode;
+    final media = MediaQuery.of(context);
+    // Groups of the same name are one to the reader. With a single name there is nothing to choose.
+    final names = <String, String>{}; // name: the first group that has it
+    for (final group in page.groups) {
+      names.putIfAbsent(group.name.of(lang), () => group.id);
+    }
+    if (names.length == 1) names.clear();
+    String? selected;
+    for (final group in page.groups) {
+      if (group.id == _groupId && names.isNotEmpty) selected = group.name.of(lang);
+    }
+    final shown = <_Product>[
+      for (final group in page.groups)
+        for (final item in group.items)
+          if (_onlyFavorites ? _prefs.isFavorite(item.id) : selected == null || group.name.of(lang) == selected)
+            (group, item),
+    ];
+
+    // The chosen two or three columns on phones, more on wider screens.
+    final dense = _prefs.columns == 3;
+    final side = dense ? 12.0 : 16.0, gap = dense ? 8.0 : 12.0;
+    final usable = width - side * 2;
+    final columns = _prefs.columns + (usable >= 840 ? (dense ? 3 : 2) : (usable >= 560 ? 1 : 0));
+    final tileWidth = (usable - gap * (columns - 1)) / columns;
+    // Wide enough for a landscape photo to cover the tall picture sharply.
+    final cacheWidth = (tileWidth * 2 * media.devicePixelRatio).round();
+
+    return [
+      SliverToBoxAdapter(
+        child: _GridHeader(page: page, board: _board, count: shown.length, online: _online, prefs: _prefs),
+      ),
+      SliverPersistentHeader(
+        pinned: true,
+        delegate: _TabsHeader(
+          background: c.ground,
+          border: c.border,
+          child: _GroupTabs(
+            names: names,
+            selected: selected,
+            onlyFavorites: _onlyFavorites,
+            onSelect: (id) => setState(() {
+              _groupId = id;
+              _onlyFavorites = false;
+            }),
+            onFavorites: () => setState(() => _onlyFavorites = true),
+          ),
+        ),
+      ),
+      if (shown.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyState(
+            icon: Icons.favorite_border_rounded,
+            title: t.tr('noFavorites'),
+            message: t.tr('noFavoritesHint'),
+          ),
+        )
+      else
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, 4, side, 0),
+          sliver: SliverList.builder(
+            itemCount: (shown.length / columns).ceil(),
+            itemBuilder: (context, row) {
+              final products = shown.skip(row * columns).take(columns).toList();
+              return Padding(
+                padding: EdgeInsets.only(bottom: gap),
+                // The cards of a row are as tall as the one with the most text.
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, product) in products.indexed) ...[
+                        if (i > 0) SizedBox(width: gap),
+                        SizedBox(
+                          width: tileWidth,
+                          child: _ProductCard(
+                            key: ValueKey('goldCard_${product.$2.id}'),
+                            item: product.$2,
+                            group: product.$1,
+                            board: _board,
+                            prefs: _prefs,
+                            lang: lang,
+                            // "We buy" alone says nothing beside the products of other groups.
+                            showGroup: selected == null || _onlyFavorites,
+                            dense: dense,
+                            cacheWidth: cacheWidth,
+                            onTap: () => _showDetail(context, product),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      SliverToBoxAdapter(child: SizedBox(height: 28 + media.padding.bottom)),
+    ];
+  }
+
+  void _showDetail(BuildContext context, _Product product) {
+    final (group, item) = product;
+    final lang = Localizations.localeOf(context).languageCode;
+    final others = <_Product>[
+      for (final g in _page?.groups ?? const <GoldPriceGroup>[])
+        if (g.name.of(lang) == group.name.of(lang))
+          for (final i in g.items)
+            if (i.id != item.id) (g, i),
+    ];
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -256,111 +370,145 @@ class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObse
         item: item,
         group: group,
         board: _board,
+        prefs: _prefs,
+        others: others,
         onOpen: (other) {
           Navigator.pop(sheetContext);
-          _showDetail(context, other, group);
+          _showDetail(context, other);
         },
       ),
     );
   }
 }
 
-class _Hero extends StatelessWidget {
-  const _Hero({required this.page, required this.board});
+/// The title of the products: how many there are, how fresh the prices are, how many people
+/// are online, and the choice of two or three columns.
+class _GridHeader extends StatelessWidget {
+  const _GridHeader({
+    required this.page,
+    required this.board,
+    required this.count,
+    required this.online,
+    required this.prefs,
+  });
 
   final GoldPricesData page;
   final GoldPriceBoard board;
+  final int count;
+  final int online;
+  final ProductPrefs prefs;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = context.colors;
-    final url = page.imageUrl;
-    final fallback = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: AlignmentDirectional.topStart,
-          end: AlignmentDirectional.bottomEnd,
-          colors: [c.gold, Color.lerp(c.gold, Colors.black, 0.45)!],
-        ),
-      ),
-      child: Center(child: Icon(Icons.diamond_outlined, size: 72, color: Colors.white.withValues(alpha: 0.35))),
-    );
-    return FlexibleSpaceBar(
-      stretchModes: const [StretchMode.zoomBackground],
-      collapseMode: CollapseMode.parallax,
-      titlePadding: const EdgeInsetsDirectional.only(start: 56, bottom: 14, end: 16),
-      title: Text(
-        t.tr('goldPrices'),
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18),
-      ),
-      background: Stack(
-        fit: StackFit.expand,
+    final style = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.muted);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 18, 16, 2),
+      child: Row(
         children: [
-          if (url == null)
-            fallback
-          else
-            Image.network(_absolute(url), fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback),
-          // Scrim so the white title reads on any photo.
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0, 0.35, 1],
-                colors: [
-                  Colors.black.withValues(alpha: 0.45),
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.78),
-                ],
-              ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.tr('products'),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c.text, height: 1.25),
+                ),
+                const SizedBox(height: 3),
+                ListenableBuilder(
+                  listenable: board,
+                  builder: (context, _) {
+                    final updatedAt = _later(page.updatedAt, board.heardAt);
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      children: [
+                        if (updatedAt != null)
+                          Row(
+                            key: const ValueKey('goldStatus'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (board.anyLive)
+                                const _LiveDot(size: 7)
+                              else
+                                Icon(Icons.schedule_rounded, size: 14, color: c.muted),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  board.anyLive ? t.tr('goldLivePrices') : _updatedText(t, updatedAt),
+                                  style: style,
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (count > 0) Text(_countText(t, count), style: style),
+                        // Not when it is only the reader.
+                        if (online > 1) Text('$online ${t.tr('online')}', style: style),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ),
           ),
-          PositionedDirectional(
-            end: 16,
-            bottom: 16,
-            child: ListenableBuilder(
-              listenable: board,
-              builder: (context, _) {
-                final updatedAt = _later(page.updatedAt, board.heardAt);
-                if (updatedAt == null) return const SizedBox.shrink();
-                return Container(
-                  key: const ValueKey('goldStatus'),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (board.anyLive)
-                        const _LiveDot(size: 7)
-                      else
-                        Icon(Icons.schedule_rounded, size: 13, color: Colors.white.withValues(alpha: 0.85)),
-                      const SizedBox(width: 5),
-                      Text(
-                        board.anyLive ? t.tr('goldLivePrices') : _updatedText(t, updatedAt),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.9),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
+          const SizedBox(width: 12),
+          _ColumnsSwitch(prefs: prefs),
         ],
       ),
     );
   }
 }
 
-/// Keeps the group tabs under the app bar while the grid scrolls.
+/// Two joined buttons: three or two products in a row.
+class _ColumnsSwitch extends StatelessWidget {
+  const _ColumnsSwitch({required this.prefs});
+
+  final ProductPrefs prefs;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.tile),
+        side: BorderSide(color: c.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (columns, icon, label) in const [
+              (3, Icons.grid_on_rounded, 'threeColumns'),
+              (2, Icons.grid_view_rounded, 'twoColumns'),
+            ])
+              IconButton(
+                key: ValueKey('columns_$columns'),
+                tooltip: t.tr(label),
+                isSelected: prefs.columns == columns,
+                onPressed: () => prefs.setColumns(columns),
+                constraints: const BoxConstraints.tightFor(width: 44, height: 40),
+                padding: EdgeInsets.zero,
+                style: ButtonStyle(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: WidgetStatePropertyAll(prefs.columns == columns ? c.goldSoft : Colors.transparent),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.tile - 3)),
+                  ),
+                ),
+                icon: Icon(icon, size: 20, color: prefs.columns == columns ? c.goldText : c.muted),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Keeps the group tabs at the top while the grid scrolls.
 class _TabsHeader extends SliverPersistentHeaderDelegate {
   _TabsHeader({required this.child, required this.background, required this.border});
 
@@ -368,7 +516,7 @@ class _TabsHeader extends SliverPersistentHeaderDelegate {
   final Color background;
   final Color border;
 
-  static const double _height = 60;
+  static const double _height = 58;
 
   @override
   double get minExtent => _height;
@@ -392,67 +540,96 @@ class _TabsHeader extends SliverPersistentHeaderDelegate {
 }
 
 class _GroupTabs extends StatelessWidget {
-  const _GroupTabs({required this.groups, required this.selected, required this.lang, required this.onSelect});
+  const _GroupTabs({
+    required this.names,
+    required this.selected,
+    required this.onlyFavorites,
+    required this.onSelect,
+    required this.onFavorites,
+  });
 
-  final List<GoldPriceGroup> groups;
+  /// Each group name once, with the id that selects it.
+  final Map<String, String> names;
   final String? selected;
-  final String lang;
+  final bool onlyFavorites;
   final ValueChanged<String?> onSelect;
+  final VoidCallback onFavorites;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    return ListView.separated(
+    return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      itemCount: groups.length + 1,
-      separatorBuilder: (_, __) => const SizedBox(width: 8),
-      itemBuilder: (_, i) => i == 0
-          ? _TabChip(
-              key: const ValueKey('goldTab_all'),
-              label: t.tr('goldAll'),
-              selected: selected == null,
-              onTap: () => onSelect(null),
-            )
-          : _TabChip(
-              key: ValueKey('goldTab_${groups[i - 1].id}'),
-              label: groups[i - 1].name.of(lang),
-              selected: selected == groups[i - 1].id,
-              onTap: () => onSelect(groups[i - 1].id),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _TabChip(
+            key: const ValueKey('goldTab_all'),
+            label: t.tr('goldAll'),
+            selected: selected == null && !onlyFavorites,
+            onTap: () => onSelect(null),
+          ),
+          _TabChip(
+            key: const ValueKey('goldTab_favorites'),
+            icon: Icons.favorite_rounded,
+            label: t.tr('favorites'),
+            selected: onlyFavorites,
+            onTap: onFavorites,
+          ),
+          for (final MapEntry(key: name, value: id) in names.entries)
+            _TabChip(
+              key: ValueKey('goldTab_$id'),
+              label: name,
+              selected: selected == name && !onlyFavorites,
+              onTap: () => onSelect(id),
             ),
+        ],
+      ),
     );
   }
 }
 
 class _TabChip extends StatelessWidget {
-  const _TabChip({super.key, required this.label, required this.selected, required this.onTap});
+  const _TabChip({super.key, required this.label, required this.selected, required this.onTap, this.icon});
 
   final String label;
+  final IconData? icon;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: Material(
-        color: selected ? c.gold : c.surface,
-        shape: StadiumBorder(side: BorderSide(color: selected ? c.gold : c.border)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected ? c.onGold : c.text,
-                ),
+    final color = selected ? c.onGold : c.text;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 8),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? c.gold : c.surface,
+          shape: StadiumBorder(side: BorderSide(color: selected ? c.gold : c.border)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 15, color: selected ? c.onGold : c.goldText),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -462,57 +639,17 @@ class _TabChip extends StatelessWidget {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.group, required this.lang});
-
-  final GoldPriceGroup group;
-  final String lang;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = context.colors;
-    return Row(
-      children: [
-        Container(
-          width: 4,
-          height: 20,
-          decoration: BoxDecoration(color: c.gold, borderRadius: BorderRadius.circular(2)),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: group.name.of(lang),
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.text),
-                ),
-                TextSpan(
-                  text: '  ${_countText(t, group.items.length)}',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: c.muted),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        StatusPill(
-          label: t.tr('goldPer', args: {'unit': t.tr('goldUnit${group.unit}')}),
-          color: c.goldText,
-        ),
-      ],
-    );
-  }
-}
-
+/// The picture on top, melting into the card, with the texts under it: nothing covers the product.
 class _ProductCard extends StatelessWidget {
   const _ProductCard({
     super.key,
     required this.item,
     required this.group,
     required this.board,
+    required this.prefs,
     required this.lang,
+    required this.showGroup,
+    required this.dense,
     required this.cacheWidth,
     required this.onTap,
   });
@@ -520,112 +657,178 @@ class _ProductCard extends StatelessWidget {
   final GoldPriceItem item;
   final GoldPriceGroup group;
   final GoldPriceBoard board;
+  final ProductPrefs prefs;
   final String lang;
+  final bool showGroup;
+
+  /// Three in a row: smaller texts.
+  final bool dense;
   final int cacheWidth;
   final VoidCallback onTap;
 
-  /// Bright gold that reads on the dark fade in both themes.
+  /// Width to height: a little taller than wide, as jewellery is photographed.
+  static const _pictureShape = 1 / 1.18;
+
+  /// Dark in both themes, which gold looks best on, with a bright gold for the price.
+  static const _dark = Color(0xFF12151D);
   static const _priceGold = Color(0xFFF2CF5B);
 
   @override
   Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
     final c = context.colors;
+    final inset = dense ? 9.0 : 13.0;
+    final note = item.note.of(lang);
     return Material(
-      color: const Color(0xFF0E0F12),
+      color: _dark,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(dense ? AppRadius.tile : AppRadius.card),
         side: BorderSide(color: c.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // The picture fills the whole card; the drawn coin or bar sits high, clear of the text.
-          GoldPicture(
-            item: item,
-            group: group,
-            cacheWidth: cacheWidth,
-            artAlignment: const Alignment(0, -0.42),
-            darkArt: true,
-          ),
-          // Fade to black under the text so it reads on any photo.
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0, 0.38, 0.62, 1],
-                colors: [Color(0x33000000), Color(0x00000000), Color(0xB3000000), Color(0xF2000000)],
-              ),
-            ),
-          ),
-          PositionedDirectional(
-            top: 10,
-            start: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-              ),
-              child: Text(
-                t.tr('goldPer', args: {'unit': t.tr('goldUnit${group.unit}')}),
-                style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // The group says what the item is: "Buy" alone means nothing.
-                Text(
-                  group.name.of(lang),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: _priceGold.withValues(alpha: 0.9),
-                  ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AspectRatio(
+                aspectRatio: _pictureShape,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // One pixel short, so its soft edge never shows under the dark that covers it.
+                    Positioned.fill(
+                      bottom: 1,
+                      child: GoldPicture(item: item, group: group, cacheWidth: cacheWidth, darkArt: true),
+                    ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0.68, 1],
+                          colors: [Color(0x0012151D), _dark],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  item.name.of(lang),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    height: 1.25,
-                    shadows: [Shadow(color: Color(0x99000000), blurRadius: 6)],
-                  ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(inset, 2, inset, dense ? 9 : 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (showGroup)
+                      Text(
+                        group.name.of(lang),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: dense ? 10 : 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: 0.6),
+                        ),
+                      ),
+                    Text(
+                      item.name.of(lang),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: dense ? 12.5 : 15,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        height: 1.3,
+                      ),
+                    ),
+                    SizedBox(height: dense ? 4 : 6),
+                    _Price(
+                      item: item,
+                      board: board,
+                      size: dense ? 14.5 : 18,
+                      color: _priceGold,
+                      currencyColor: Colors.white.withValues(alpha: 0.7),
+                      currencyBelow: dense,
+                    ),
+                    if (note != null) ...[
+                      SizedBox(height: dense ? 4 : 6),
+                      Text(
+                        note,
+                        key: ValueKey('note_${item.id}'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: dense ? 10 : 12,
+                          color: Colors.white.withValues(alpha: 0.72),
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 6),
-                _Price(
-                  item: item,
-                  board: board,
-                  size: 18,
-                  color: _priceGold,
-                  currencyColor: Colors.white.withValues(alpha: 0.7),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          // On top, so the touch ripple shows over the picture.
+          // Over the picture and the texts, so the touch ripple shows on all of the card.
           Material(
             type: MaterialType.transparency,
             child: InkWell(onTap: onTap),
           ),
+          // Last, so a touch on it does not open the product.
+          PositionedDirectional(
+            top: 0,
+            end: 0,
+            child: _FavoriteButton(key: ValueKey('favorite_${item.id}'), id: item.id, prefs: prefs),
+          ),
         ],
       ),
+    );
+  }
+}
+
+/// The heart of a product: filled while it is a favorite.
+class _FavoriteButton extends StatelessWidget {
+  const _FavoriteButton({super.key, required this.id, required this.prefs, this.overPicture = true});
+
+  final String id;
+  final ProductPrefs prefs;
+
+  /// White on a dark disc, for the top of a card; otherwise in the colours of the page.
+  final bool overPicture;
+
+  static const _red = Color(0xFFFF5A5F);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: prefs,
+      builder: (context, _) {
+        final favorite = prefs.isFavorite(id);
+        return IconButton(
+          tooltip: t.tr(favorite ? 'removeFavorite' : 'addFavorite'),
+          isSelected: favorite,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+          style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+          onPressed: () => prefs.toggleFavorite(id),
+          icon: Container(
+            width: overPicture ? 28 : 40,
+            height: overPicture ? 28 : 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: overPicture ? Colors.black.withValues(alpha: 0.45) : c.raised,
+            ),
+            child: Icon(
+              favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              size: overPicture ? 16 : 21,
+              color: favorite ? _red : (overPicture ? Colors.white : c.muted),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -660,6 +863,7 @@ class _Price extends StatelessWidget {
     required this.size,
     this.color,
     this.currencyColor,
+    this.currencyBelow = false,
   });
 
   final GoldPriceItem item;
@@ -668,50 +872,60 @@ class _Price extends StatelessWidget {
   final Color? color;
   final Color? currencyColor;
 
+  /// The currency on a line of its own, which leaves a narrow card's width to the figure.
+  final bool currencyBelow;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return ListenableBuilder(
       listenable: board,
-      builder: (context, _) => FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: AlignmentDirectional.centerStart,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          textDirection: TextDirection.ltr,
-          children: [
-            if (board.isLive(item.id)) ...[
-              Semantics(
-                key: ValueKey('goldLive_${item.id}'),
-                label: AppLocalizations.of(context).tr('live'),
-                child: _LiveDot(size: math.max(7, size * 0.3)),
+      builder: (context, _) {
+        final figure = TextStyle(fontSize: size, fontWeight: FontWeight.w800, color: color ?? c.goldText);
+        final currency = TextStyle(
+          fontSize: math.max(10, size * 0.62),
+          fontWeight: FontWeight.w600,
+          color: currencyColor ?? c.muted,
+        );
+        final price = formatPrice(board.priceOf(item));
+        final line = FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            textDirection: TextDirection.ltr,
+            children: [
+              if (board.isLive(item.id)) ...[
+                Semantics(
+                  key: ValueKey('goldLive_${item.id}'),
+                  label: AppLocalizations.of(context).tr('live'),
+                  child: _LiveDot(size: math.max(6, size * 0.3)),
+                ),
+                SizedBox(width: math.max(5, size * 0.28)),
+              ],
+              Text.rich(
+                TextSpan(
+                  text: price,
+                  style: figure,
+                  children: [if (!currencyBelow) TextSpan(text: ' ${board.currencyOf(item)}', style: currency)],
+                ),
+                maxLines: 1,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
               ),
-              SizedBox(width: math.max(6, size * 0.28)),
             ],
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: formatGoldPrice(board.priceOf(item)),
-                    style: TextStyle(fontSize: size, fontWeight: FontWeight.w800, color: color ?? c.goldText),
-                  ),
-                  TextSpan(
-                    text: ' ${board.currencyOf(item)}',
-                    style: TextStyle(
-                      fontSize: size * 0.62,
-                      fontWeight: FontWeight.w600,
-                      color: currencyColor ?? c.muted,
-                    ),
-                  ),
-                ],
-              ),
-              maxLines: 1,
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
-            ),
+          ),
+        );
+        if (!currencyBelow) return line;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            line,
+            Text(board.currencyOf(item), maxLines: 1, textDirection: TextDirection.ltr, style: currency),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -723,7 +937,6 @@ class GoldPicture extends StatelessWidget {
     required this.item,
     required this.group,
     this.cacheWidth,
-    this.artAlignment = Alignment.center,
     this.darkArt = false,
   });
 
@@ -731,19 +944,16 @@ class GoldPicture extends StatelessWidget {
   final GoldPriceGroup group;
   final int? cacheWidth;
 
-  /// Where the drawn coin or bar sits when there is no picture.
-  final Alignment artAlignment;
-
   /// Draw it on a dark backdrop in the light theme too (cards put white text over it).
   final bool darkArt;
 
   @override
   Widget build(BuildContext context) {
-    final art = _GoldArt(unit: group.unit, karat: karatOf(group.name.en), alignment: artAlignment, dark: darkArt);
+    final art = _GoldArt(unit: group.unit, karat: karatOf(group.name.en), dark: darkArt);
     final url = item.imageUrl;
     if (url == null) return art;
     return Image.network(
-      _absolute(url),
+      ApiConstants.absoluteUrl(url),
       fit: BoxFit.cover,
       cacheWidth: cacheWidth,
       errorBuilder: (_, __, ___) => art,
@@ -755,11 +965,10 @@ class GoldPicture extends StatelessWidget {
 }
 
 class _GoldArt extends StatelessWidget {
-  const _GoldArt({required this.unit, required this.karat, this.alignment = Alignment.center, this.dark = false});
+  const _GoldArt({required this.unit, required this.karat, this.dark = false});
 
   final String unit;
   final String? karat;
-  final Alignment alignment;
   final bool dark;
 
   static const _light = Color(0xFFF7DF8F);
@@ -774,10 +983,10 @@ class _GoldArt extends StatelessWidget {
       key: const ValueKey('goldArt'),
       decoration: BoxDecoration(
         gradient: RadialGradient(
-          center: Alignment(alignment.x, alignment.y + 0.1),
+          center: const Alignment(0, 0.1),
           radius: 0.95,
           colors: darkBackdrop
-              ? [const Color(0xFF4A3B12), dark ? const Color(0xFF0E0F12) : c.surface]
+              ? [const Color(0xFF4A3B12), dark ? _ProductCard._dark : c.surface]
               : [Color.lerp(c.gold, Colors.white, 0.72)!, Color.lerp(c.gold, Colors.white, 0.9)!],
         ),
       ),
@@ -793,8 +1002,7 @@ class _GoldArt extends StatelessWidget {
           ];
           if (unit == 'PIECE') {
             final d = size * 0.46;
-            return Align(
-              alignment: alignment,
+            return Center(
               child: Container(
                 width: d,
                 height: d,
@@ -823,8 +1031,7 @@ class _GoldArt extends StatelessWidget {
             );
           }
           final w = math.min(box.maxWidth * 0.58, size * 0.95);
-          return Align(
-            alignment: alignment,
+          return Center(
             child: DecoratedBox(
               decoration: BoxDecoration(boxShadow: shadow, borderRadius: BorderRadius.circular(4)),
               child: ClipPath(
@@ -882,13 +1089,19 @@ class _ProductSheet extends StatelessWidget {
     required this.item,
     required this.group,
     required this.board,
+    required this.prefs,
+    required this.others,
     required this.onOpen,
   });
 
   final GoldPriceItem item;
   final GoldPriceGroup group;
   final GoldPriceBoard board;
-  final ValueChanged<GoldPriceItem> onOpen;
+  final ProductPrefs prefs;
+
+  /// The rest of its group.
+  final List<_Product> others;
+  final ValueChanged<_Product> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -896,8 +1109,7 @@ class _ProductSheet extends StatelessWidget {
     final c = context.colors;
     final lang = Localizations.localeOf(context).languageCode;
     final media = MediaQuery.of(context);
-    final others = group.items.where((i) => i.id != item.id).toList();
-    final unit = t.tr('goldPer', args: {'unit': t.tr('goldUnit${group.unit}')});
+    final note = item.note.of(lang);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: media.size.height * 0.9),
       child: SingleChildScrollView(
@@ -910,8 +1122,9 @@ class _ProductSheet extends StatelessWidget {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(AppRadius.card),
-              child: AspectRatio(
-                aspectRatio: 4 / 3,
+              // Jewellery is mostly photographed upright: square, but never more than half the screen.
+              child: SizedBox(
+                height: math.min(media.size.width - 40, media.size.height * 0.46),
                 child: GoldPicture(
                   item: item,
                   group: group,
@@ -923,18 +1136,24 @@ class _ProductSheet extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    group.name.of(lang),
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.goldText),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group.name.of(lang),
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.goldText),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        item.name.of(lang),
+                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: c.text, height: 1.2),
+                      ),
+                    ],
                   ),
                 ),
-                StatusPill(label: unit, color: c.goldText),
+                const SizedBox(width: 8),
+                _FavoriteButton(key: const ValueKey('sheetFavorite'), id: item.id, prefs: prefs, overPicture: false),
               ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              item.name.of(lang),
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: c.text, height: 1.2),
             ),
             const SizedBox(height: 16),
             Container(
@@ -953,8 +1172,14 @@ class _ProductSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   _Price(item: item, board: board, size: 32),
-                  const SizedBox(height: 2),
-                  Text(unit, style: TextStyle(fontSize: 12.5, color: c.muted)),
+                  if (note != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      note,
+                      key: ValueKey('note_${item.id}'),
+                      style: TextStyle(fontSize: 14, color: c.text, height: 1.45),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -988,11 +1213,11 @@ class _ProductSheet extends StatelessWidget {
             if (others.isNotEmpty) ...[
               const SizedBox(height: 22),
               Text(
-                t.tr('goldMoreIn', args: {'group': group.name.of(lang)}),
+                t.tr('moreProducts'),
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.text),
               ),
               const SizedBox(height: 10),
-              for (final other in others)
+              for (final (otherGroup, other) in others)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Material(
@@ -1001,7 +1226,7 @@ class _ProductSheet extends StatelessWidget {
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       key: ValueKey('goldMore_${other.id}'),
-                      onTap: () => onOpen(other),
+                      onTap: () => onOpen((otherGroup, other)),
                       child: Padding(
                         padding: const EdgeInsets.all(8),
                         child: Row(
@@ -1013,7 +1238,7 @@ class _ProductSheet extends StatelessWidget {
                                 height: 48,
                                 child: GoldPicture(
                                   item: other,
-                                  group: group,
+                                  group: otherGroup,
                                   cacheWidth: (48 * media.devicePixelRatio).round(),
                                 ),
                               ),

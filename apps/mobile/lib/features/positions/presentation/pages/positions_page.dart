@@ -1,39 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/positions_bloc.dart';
+import '../widgets/open_orders.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/price_format.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
-
-/// Smart decimal formatting based on price magnitude
-String _formatPrice(double price) {
-  if (price == 0) return '0';
-  final abs = price.abs();
-  if (abs >= 1000) return price.toStringAsFixed(2);
-  if (abs >= 10) return price.toStringAsFixed(3);
-  if (abs >= 1) return price.toStringAsFixed(4);
-  return price.toStringAsFixed(5);
-}
-
-/// The fee for a trade (already resolved per-role on the backend and stored
-/// on the trade record).
-double _feeFor(dynamic trade) =>
-    double.tryParse(trade['commission']?.toString() ?? '0') ?? 0;
-
-/// Fee-adjusted live P/L for an open position: (real MT5 P/L − fee).
-/// Before the first live tick arrives the position simply shows −fee, so the
-/// trade visibly "starts in minus fee".
-double _netPnlFor(dynamic trade, Map<String, dynamic>? pnl) {
-  final fee = _feeFor(trade);
-  // Backend already sends the net value; fall back to raw−fee, then to −fee.
-  final net = (pnl?['netPnl'] as num?)?.toDouble();
-  if (net != null) return net;
-  final raw = (pnl?['mtProfit'] as num?)?.toDouble();
-  if (raw != null) return raw - fee;
-  return -fee;
-}
 
 /// A price the trade was bought or closed at, as it is stored: "$176.30". "—" when it is not known.
 String _tradePrice(dynamic value) {
@@ -47,8 +21,12 @@ String? _tradeTime(dynamic value) {
   return time?.toLocal().toString().substring(0, 16);
 }
 
-/// "+$12.50" / "-$3.10"
-String _signedMoney(double v) => '${v >= 0 ? '+' : ''}\$${v.toStringAsFixed(2)}';
+/// "+$12.50", "-$3.10" or "$0.00"
+String _signedMoney(double v) {
+  final text = formatPrice(v);
+  if (text.startsWith('-')) return '-\$${text.substring(1)}';
+  return text == '0.00' ? '\$$text' : '+\$$text';
+}
 
 const _tabular = [FontFeature.tabularFigures()];
 
@@ -104,7 +82,12 @@ class _PositionsViewState extends State<_PositionsView> with SingleTickerProvide
         bottom: false,
         child: Column(
           children: [
-            PageHeader(title: t.tr('positions')),
+            BlocBuilder<PositionsBloc, PositionsState>(
+              builder: (context, state) => PageHeader(
+                title: t.tr('positions'),
+                trailing: state is OpenPositionsLoaded && state.positions.isNotEmpty ? FloatingProfit(state: state) : null,
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: BlocBuilder<PositionsBloc, PositionsState>(
@@ -162,8 +145,6 @@ class _ErrorView extends StatelessWidget {
 class _OpenPositionsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = context.colors;
     return BlocBuilder<PositionsBloc, PositionsState>(
       builder: (context, state) {
         if (state is PositionsLoading) {
@@ -176,67 +157,7 @@ class _OpenPositionsTab extends StatelessWidget {
           );
         }
         if (state is OpenPositionsLoaded) {
-          if (state.positions.isEmpty) {
-            return EmptyState(icon: Icons.inbox_outlined, title: t.tr('noOpenPositions'));
-          }
-
-          // Calculate total P&L — fee-adjusted (real P/L − fee). Each position
-          // starts at −fee, so even before the first live tick the total reflects
-          // the fees already "charged" inside the open positions.
-          double totalPnl = 0;
-          for (final trade in state.positions) {
-            final tradeId = trade['id']?.toString() ?? '';
-            totalPnl += _netPnlFor(trade, state.livePnl[tradeId]);
-          }
-
-          return RefreshIndicator(
-            onRefresh: () async {
-              context.read<PositionsBloc>().add(LoadOpenPositions());
-            },
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              itemCount: state.positions.length + 1, // +1 for the total card
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  // Total P/L summary
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: AppCard(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(t.tr('totalPnl'), style: TextStyle(fontSize: 13, color: c.muted)),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _signedMoney(totalPnl),
-                                  textDirection: TextDirection.ltr,
-                                  style: TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.pnl(totalPnl),
-                                    fontFeatures: _tabular,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            '${state.positions.length} ${t.tr('positionsCount')}',
-                            style: TextStyle(color: c.muted, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-                final trade = state.positions[index - 1];
-                return _TradeCard(trade: trade, state: state);
-              },
-            ),
-          );
+          return OpenOrders(state: state);
         }
         return const SizedBox();
       },
@@ -246,13 +167,12 @@ class _OpenPositionsTab extends StatelessWidget {
 
 /// Small muted label over a value, one cell of the row of prices in a trade card.
 class _Cell extends StatelessWidget {
-  const _Cell({required this.label, required this.value, required this.color, this.align = CrossAxisAlignment.start, this.bold = false, this.note});
+  const _Cell({required this.label, required this.value, required this.color, this.align = CrossAxisAlignment.start, this.note});
 
   final String label;
   final String value;
   final Color color;
   final CrossAxisAlignment align;
-  final bool bold;
 
   /// Small text under the value, e.g. the time.
   final String? note;
@@ -271,8 +191,8 @@ class _Cell extends StatelessWidget {
             value,
             textDirection: TextDirection.ltr,
             style: TextStyle(
-              fontSize: bold ? 15 : 14,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
               color: color,
               fontFeatures: _tabular,
             ),
@@ -283,142 +203,6 @@ class _Cell extends StatelessWidget {
           Text(note!, textDirection: TextDirection.ltr, style: TextStyle(color: c.muted, fontSize: 11.5)),
         ],
       ],
-    );
-  }
-}
-
-class _TradeCard extends StatelessWidget {
-  final dynamic trade;
-  final OpenPositionsLoaded state;
-
-  const _TradeCard({required this.trade, required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = context.colors;
-    final tradeId = trade['id']?.toString() ?? '';
-    final symbolName = trade['symbol']?['displayName'] ?? 'Unknown';
-    final mtSymbol = trade['symbol']?['mtSymbol']?.toString() ?? '';
-    final symbolId = trade['symbolId']?.toString() ?? '';
-    final type = trade['type']?.toString() ?? 'BUY';
-    final isClosing = state.closingTradeId == tradeId;
-
-    // Live P&L from WebSocket — fee-adjusted (real P/L − fee). Starts at −fee
-    // before the first tick so the trade opens "in minus fee".
-    final pnl = state.livePnl[tradeId];
-    final unrealizedPnl = _netPnlFor(trade, pnl);
-
-    // The pair's own live price; a symbol without a formula has only its MT5 name.
-    final livePrice = state.livePrices[symbolId] ?? state.livePrices[mtSymbol];
-    final liveFormulaPrice = (livePrice?['formulaPrice'] as num?)?.toDouble();
-    final displayCurrentPrice = liveFormulaPrice;
-
-    final isBuy = type == 'BUY';
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: AppCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Row 1: Type + Symbol
-            Row(
-              children: [
-                StatusPill(label: type, color: isBuy ? c.buy : c.sell),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    symbolName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: c.text),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            // Row 2: Bought at | Current | P&L. customerPrice is what the customer paid, on the
-            // pair's own scale; openPrice is the MT5 one.
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: c.raised,
-                borderRadius: BorderRadius.circular(AppRadius.tile),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _Cell(
-                      label: t.tr('boughtAt'),
-                      value: _tradePrice(trade['customerPrice']),
-                      color: c.text,
-                    ),
-                  ),
-                  Expanded(
-                    child: _Cell(
-                      label: t.tr('current'),
-                      value: displayCurrentPrice != null ? '\$${_formatPrice(displayCurrentPrice)}' : '...',
-                      color: c.goldText,
-                      align: CrossAxisAlignment.center,
-                    ),
-                  ),
-                  Expanded(
-                    child: _Cell(
-                      label: t.tr('pnl'),
-                      value: _signedMoney(unrealizedPnl),
-                      color: c.pnl(unrealizedPnl),
-                      align: CrossAxisAlignment.end,
-                      bold: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Row 3: Close button
-            OutlinedButton(
-              onPressed: isClosing
-                  ? null
-                  : () => _showCloseConfirmation(context, tradeId, symbolName),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: c.sell,
-                side: BorderSide(color: c.sell.withValues(alpha: 0.5)),
-                minimumSize: const Size.fromHeight(44),
-              ),
-              child: isClosing
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.sell))
-                  : Text(t.tr('closePosition'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showCloseConfirmation(BuildContext context, String tradeId, String symbolName) {
-    final t = AppLocalizations.of(context);
-    final c = context.colors;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(t.tr('closePosition')),
-        content: Text('${t.tr('close')} $symbolName?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(t.tr('cancel')),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.read<PositionsBloc>().add(ClosePositionRequested(tradeId));
-            },
-            style: TextButton.styleFrom(foregroundColor: c.sell),
-            child: Text(t.tr('close'), style: const TextStyle(fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -552,69 +336,39 @@ class _HistoryTabState extends State<_HistoryTab> {
                 return _ErrorView(message: state.message, onRetry: _loadWithFilters);
               }
               if (state is HistoryLoaded) {
-                final stats = state.stats;
-                final deposit = (stats['totalDeposit'] as num?)?.toDouble() ?? 0;
-                final withdraw = (stats['totalWithdrawal'] as num?)?.toDouble() ?? 0;
-                final totalPnl = (stats['totalPnl'] as num?)?.toDouble() ?? 0;
-                final balance = (stats['balance'] as num?)?.toDouble() ?? 0;
-                final closedCount = (stats['closedTradesCount'] as num?)?.toInt() ?? 0;
-
                 return ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: state.trades.length + 1, // +1 for stats header
+                  itemCount: state.trades.length + 1, // +1 for the total
                   itemBuilder: (context, index) {
-                    // First item = stats card
                     if (index == 0) {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Balance card
                           AppCard(
-                            borderColor: c.gold.withValues(alpha: 0.35),
+                            key: const Key('historyPnl'),
                             padding: const EdgeInsets.all(18),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(t.tr('balance'), style: TextStyle(color: c.muted, fontSize: 13)),
+                                Text(t.tr('totalPnl'), style: TextStyle(color: c.muted, fontSize: 13)),
                                 const SizedBox(height: 4),
-                                Text(
-                                  '\$${balance.toStringAsFixed(2)}',
-                                  textDirection: TextDirection.ltr,
-                                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: c.goldText, fontFeatures: _tabular),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _signedMoney(state.totalPnl),
+                                    textDirection: TextDirection.ltr,
+                                    style: TextStyle(
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.pnl(state.totalPnl),
+                                      fontFeatures: _tabular,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(height: 4),
-                                Text('$closedCount ${t.tr('closedTrades')}', style: TextStyle(color: c.muted, fontSize: 12.5)),
+                                Text('${state.total} ${t.tr('closedTrades')}', style: TextStyle(color: c.muted, fontSize: 12.5)),
                               ],
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          // Stats grid
-                          Row(
-                            children: [
-                              _StatCard(
-                                icon: Icons.arrow_downward,
-                                iconColor: c.buy,
-                                label: t.tr('deposit'),
-                                value: '\$${deposit.toStringAsFixed(2)}',
-                              ),
-                              const SizedBox(width: 10),
-                              _StatCard(
-                                icon: Icons.arrow_upward,
-                                iconColor: c.sell,
-                                label: t.tr('withdraw'),
-                                value: '\$${withdraw.toStringAsFixed(2)}',
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          // Full-width Total P/L card (commission hidden)
-                          _StatCard(
-                            icon: Icons.trending_up,
-                            iconColor: c.pnl(totalPnl),
-                            label: t.tr('totalPnl'),
-                            value: _signedMoney(totalPnl),
-                            valueColor: c.pnl(totalPnl),
-                            fullWidth: true,
                           ),
                           const SizedBox(height: 12),
                           if (state.trades.isEmpty)
@@ -626,13 +380,13 @@ class _HistoryTabState extends State<_HistoryTab> {
                       );
                     }
 
-                    // Trade items (index - 1 because index 0 is stats)
+                    // Trade items (index - 1 because index 0 is the total)
                     final tradeIndex = index - 1;
                     final trade = state.trades[tradeIndex];
                     // Stored profitLoss is already net of the open commission
                     // (backend bakes the fee into P/L on close).
                     final pnl = double.tryParse(trade['profitLoss']?.toString() ?? '0') ?? 0;
-                    final fee = _feeFor(trade);
+                    final fee = feeOf(trade);
                     final symbolName = trade['symbol']?['displayName'] ?? 'Unknown';
                     final type = trade['type']?.toString() ?? 'BUY';
                     final isBuy = type == 'BUY';
@@ -719,60 +473,5 @@ class _HistoryTabState extends State<_HistoryTab> {
         ),
       ],
     );
-  }
-}
-
-class _StatCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final bool fullWidth;
-
-  const _StatCard({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.fullWidth = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final card = AppCard(
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          SymbolAvatar(icon: icon, color: iconColor, size: 34),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: TextStyle(color: c.muted, fontSize: 12)),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: fullWidth ? 18 : 14,
-                    color: valueColor ?? c.text,
-                    fontFeatures: _tabular,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-    // Inside a Row, _StatCard expects to be Expanded; standalone it fills the
-    // parent Column's width.
-    return fullWidth ? card : Expanded(child: card);
   }
 }

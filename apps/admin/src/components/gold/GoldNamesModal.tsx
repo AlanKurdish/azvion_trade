@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import { GOLD_UNITS, pricingBody, pricingProblem, type GoldUnit, type PricingDraft } from '../../lib/gold';
+import { GOLD_UNITS, pricingBody, pricingProblem, type GoldUnit, type NoteDraft, type PricingDraft } from '../../lib/gold';
 import type { LiveQuotes } from '../../lib/liveQuotes';
 import PricingFields from '../price/PricingFields';
+import NoteFields from './NoteFields';
 
 export interface GoldNamesValues {
   nameEn: string;
@@ -13,6 +14,8 @@ export interface GoldNamesValues {
   isActive: boolean;
   /** Items only: how the price is made. */
   pricing?: PricingDraft;
+  /** Items only: the text under the product. */
+  note?: NoteDraft;
 }
 
 interface Props {
@@ -30,7 +33,7 @@ interface Props {
 
 const inputClass = 'w-full px-3 py-2 bg-[#0f172a] border border-[#334155] rounded text-sm text-white focus:outline-none focus:border-[#D4AF37]';
 
-/** Create or edit the three names (and unit / price / active) of a group or an item. */
+/** Create or edit the three names (and unit / price / text / active) of a group or an item. */
 export default function GoldNamesModal({ title, initial, withUnit, live, submitLabel, onClose, onSubmit }: Props) {
   const { t } = useTranslation();
   const [form, setForm] = useState(initial);
@@ -129,6 +132,7 @@ export default function GoldNamesModal({ title, initial, withUnit, live, submitL
               />
             </div>
           )}
+          {form.note && <NoteFields value={form.note} onChange={(note) => setForm((prev) => ({ ...prev, note }))} />}
           <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
             <input
               type="checkbox"

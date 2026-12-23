@@ -10,6 +10,7 @@ import 'core/theme/app_theme.dart';
 import 'core/router/app_router.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/auth/presentation/pages/login_page.dart';
+import 'features/gold_prices/presentation/gold_prices_page.dart';
 import 'features/trade/presentation/pages/symbols_page.dart';
 import 'features/profile/presentation/pages/demo_profile_page.dart';
 import 'features/app_gate/app_gate_pages.dart';
@@ -150,7 +151,7 @@ class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
         return _plainApp(locale, isRtl, UpdateRequiredPage(config: appConfig));
       case AppMode.demo:
         // No login, only prices and a minimal profile.
-        return _plainApp(locale, isRtl, const _DemoShell());
+        return _plainApp(locale, isRtl, const DemoShell());
       case AppMode.full:
         break;
     }
@@ -182,7 +183,7 @@ class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
             if (state is AuthAuthenticated) {
               return MainShell(key: mainShellKey);
             }
-            return const _GuestShell();
+            return const GuestShell();
           },
         ),
       ),
@@ -190,16 +191,16 @@ class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
   }
 }
 
-/// Guest shell — shows symbols (public) and login page
-class _GuestShell extends StatefulWidget {
-  const _GuestShell();
+/// Guest shell: the products and the markets (both public), and the sign-in page.
+class GuestShell extends StatefulWidget {
+  const GuestShell({super.key});
 
   @override
-  State<_GuestShell> createState() => _GuestShellState();
+  State<GuestShell> createState() => _GuestShellState();
 }
 
-class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
-  int _index = 0; // Start on the symbols/prices list (login is the 2nd tab)
+class _GuestShellState extends State<GuestShell> with WidgetsBindingObserver {
+  int _index = 0; // the products
   final WebSocketClient _ws = sl<WebSocketClient>();
 
   @override
@@ -228,7 +229,7 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final pages = [const SymbolsPage(), const LoginPage()];
+    final pages = const [GoldPricesPage(), SymbolsPage(), LoginPage()];
 
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),
@@ -236,6 +237,11 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: t.tr('home'),
+          ),
           NavigationDestination(
             icon: const Icon(Icons.candlestick_chart_outlined),
             selectedIcon: const Icon(Icons.candlestick_chart),
@@ -253,17 +259,17 @@ class _GuestShellState extends State<_GuestShell> with WidgetsBindingObserver {
 }
 
 /// Demo shell: prices only, for any version other than the released one.
-/// Only the price list and a minimal profile (theme, language, privacy).
+/// The products, the markets and a minimal profile (theme, language, privacy).
 /// No login, no trading, no user-specific buttons. An older version also gets
 /// a notice that an update is out.
-class _DemoShell extends StatefulWidget {
-  const _DemoShell();
+class DemoShell extends StatefulWidget {
+  const DemoShell({super.key});
 
   @override
-  State<_DemoShell> createState() => _DemoShellState();
+  State<DemoShell> createState() => _DemoShellState();
 }
 
-class _DemoShellState extends State<_DemoShell> with WidgetsBindingObserver {
+class _DemoShellState extends State<DemoShell> with WidgetsBindingObserver {
   int _index = 0;
   final WebSocketClient _ws = sl<WebSocketClient>();
 
@@ -293,7 +299,7 @@ class _DemoShellState extends State<_DemoShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final pages = const [SymbolsPage(), DemoProfilePage()];
+    final pages = const [GoldPricesPage(), SymbolsPage(), DemoProfilePage()];
 
     return Scaffold(
       body: ListenableBuilder(
@@ -316,6 +322,11 @@ class _DemoShellState extends State<_DemoShell> with WidgetsBindingObserver {
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: t.tr('home'),
+          ),
           NavigationDestination(
             icon: const Icon(Icons.candlestick_chart_outlined),
             selectedIcon: const Icon(Icons.candlestick_chart),

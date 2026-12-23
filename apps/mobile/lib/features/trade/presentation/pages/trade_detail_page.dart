@@ -5,8 +5,10 @@ import '../bloc/trade_bloc.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/price_format.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
+import '../../../wallet/presentation/wallet_ui.dart';
 
 class TradeDetailPage extends StatelessWidget {
   final Map<String, dynamic> symbol;
@@ -31,15 +33,6 @@ class TradeDetailPage extends StatelessWidget {
 class _TradeDetailView extends StatelessWidget {
   final Map<String, dynamic> symbol;
   const _TradeDetailView({required this.symbol});
-
-  /// Smart decimal formatting based on price magnitude
-  String formatPrice(double price) {
-    if (price == 0) return '0';
-    if (price >= 1000) return price.toStringAsFixed(2);
-    if (price >= 10) return price.toStringAsFixed(3);
-    if (price >= 1) return price.toStringAsFixed(4);
-    return price.toStringAsFixed(5);
-  }
 
   /// Pick the per-role commission, falling back to legacy `commission`.
   Future<double> _resolveCommission() async {
@@ -224,7 +217,7 @@ class _TradeDetailView extends StatelessWidget {
                                 child: Text(t.tr('buyPrice'), style: TextStyle(fontSize: 14, color: c.muted)),
                               ),
                               Text(
-                                liveFormulaPrice != null ? '\$${liveTotalCost.toStringAsFixed(2)}' : '...',
+                                liveFormulaPrice != null ? money(liveTotalCost) : '...',
                                 textDirection: TextDirection.ltr,
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
@@ -264,7 +257,7 @@ class _TradeDetailView extends StatelessWidget {
                           isBuying
                               ? t.tr('openingTrade')
                               : liveFormulaPrice != null
-                                  ? '${t.tr('buy')} · \$${liveTotalCost.toStringAsFixed(2)}'
+                                  ? '${t.tr('buy')} · ${money(liveTotalCost)}'
                                   : t.tr('waitingPrice'),
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                         ),

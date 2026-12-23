@@ -193,7 +193,7 @@ export default function GoldPricesPage() {
 
   const addItem = (group: GoldGroup, v: NewItemValues) =>
     write(() => api.post(`/gold-prices/groups/${group.id}/items`, {
-      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, ...v.pricing, currency: v.currency, isActive: true,
+      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, ...v.pricing, currency: v.currency, ...v.note, isActive: true,
     }));
 
   const editItem = (item: GoldItem, mode: PriceMode = item.priceMode) =>
@@ -220,7 +220,7 @@ export default function GoldPricesPage() {
     const currency = v.pricing?.currency ?? null;
     const newCurrency = currency && currency !== knownCurrency(item.currency) ? { currency } : null;
     const err = await write(() => api.patch(`/gold-prices/items/${item.id}`, {
-      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, isActive: v.isActive, ...(same ? null : body), ...newCurrency,
+      nameEn: v.nameEn, nameAr: v.nameAr, nameCkb: v.nameCkb, ...v.note, isActive: v.isActive, ...(same ? null : body), ...newCurrency,
     }));
     // The price in the editor replaces the one typed in the list.
     if (!err) setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== item.id)));
@@ -475,6 +475,11 @@ export default function GoldPricesPage() {
             unit: 'GRAM',
             isActive: modal.item.isActive,
             pricing: modal.pricing,
+            note: {
+              noteEn: modal.item.noteEn ?? '',
+              noteAr: modal.item.noteAr ?? '',
+              noteCkb: modal.item.noteCkb ?? '',
+            },
           }}
           live={{ quotes, saved: { price: modal.item.price, currency: modal.item.currency } }}
           onClose={() => setModal(null)}

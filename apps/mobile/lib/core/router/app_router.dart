@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../di/injection.dart';
 import '../network/websocket_client.dart';
-import '../../features/dashboard/presentation/pages/dashboard_page.dart';
+import '../../features/gold_prices/presentation/gold_prices_page.dart';
 import '../../features/trade/presentation/pages/symbols_page.dart';
 import '../../features/positions/presentation/pages/positions_page.dart';
 import '../../features/profile/presentation/pages/profile_page.dart';
@@ -20,18 +20,14 @@ class MainShell extends StatefulWidget {
 }
 
 class MainShellState extends State<MainShell> with WidgetsBindingObserver {
-  // Land on the Trade tab (symbols list) so the first thing every user sees —
-  // authenticated or not — is the list of symbols. Index 1 = SymbolsPage.
-  int _currentIndex = 1;
+  /// Home, the products, comes first. Other pages open the tabs by their number:
+  /// 0 Home, 1 Markets, 2 Positions, 3 Blog, 4 Profile.
+  int _currentIndex = 0;
   final WebSocketClient _wsClient = sl<WebSocketClient>();
   StreamSubscription? _tradeOpenedSub;
-  StreamSubscription? _tradeClosedSub;
-  StreamSubscription? _balanceSub;
 
-  // Rebuild counters to force page refresh
-  int _dashboardRefresh = 0;
+  /// Goes up to build the positions page anew. The other pages reload themselves.
   int _positionsRefresh = 0;
-  int _profileRefresh = 0;
 
   @override
   void initState() {
@@ -47,25 +43,6 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
       setState(() {
         _currentIndex = 2; // Switch to Positions tab
         _positionsRefresh++;
-        _dashboardRefresh++;
-        _profileRefresh++;
-      });
-    });
-
-    // When a trade is closed, refresh dashboard and profile. The positions page
-    // reloads itself: building it anew would throw the user out of the history.
-    _tradeClosedSub = _wsClient.on('trade:closed').listen((_) {
-      setState(() {
-        _dashboardRefresh++;
-        _profileRefresh++;
-      });
-    });
-
-    // When balance updates, refresh dashboard and profile
-    _balanceSub = _wsClient.on('balance:updated').listen((_) {
-      setState(() {
-        _dashboardRefresh++;
-        _profileRefresh++;
       });
     });
   }
@@ -74,8 +51,6 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _tradeOpenedSub?.cancel();
-    _tradeClosedSub?.cancel();
-    _balanceSub?.cancel();
     super.dispose();
   }
 
@@ -92,13 +67,8 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
         print('[lifecycle] resumed → WS not connected, reconnecting');
         _wsClient.connect();
       }
-      // Force a UI refresh so children fetch fresh data after resume
-      if (mounted) {
-        setState(() {
-          _dashboardRefresh++;
-          _positionsRefresh++;
-        });
-      }
+      // Trades may have been opened or closed meanwhile.
+      if (mounted) setState(() => _positionsRefresh++);
     }
   }
 
@@ -114,11 +84,11 @@ class MainShellState extends State<MainShell> with WidgetsBindingObserver {
       body: IndexedStack(
         index: _currentIndex,
         children: [
-          DashboardPage(key: ValueKey('dash_$_dashboardRefresh')),
+          const GoldPricesPage(),
           const SymbolsPage(),
           PositionsPage(key: ValueKey('pos_$_positionsRefresh')),
           const BlogPage(),
-          ProfilePage(key: ValueKey('prof_$_profileRefresh')),
+          const ProfilePage(),
         ],
       ),
       bottomNavigationBar: NavigationBar(

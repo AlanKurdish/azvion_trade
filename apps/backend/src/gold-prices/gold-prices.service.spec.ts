@@ -76,6 +76,9 @@ class FakePrisma {
         pair: null,
         formula: null,
         currency: null,
+        noteEn: null,
+        noteAr: null,
+        noteCkb: null,
         imageUrl: null,
       };
       this.items.push({
@@ -142,6 +145,9 @@ const item = (id: string, groupId: string, imageUrl: string | null = null) => ({
   pair: null as string | null,
   formula: null as string | null,
   currency: null as string | null,
+  noteEn: null as string | null,
+  noteAr: null as string | null,
+  noteCkb: null as string | null,
   imageUrl,
   order: 0,
   isActive: true,
@@ -474,6 +480,39 @@ describe('Gold prices that follow the market', () => {
     expect(prisma.items[1].currency).toBe('USD');
     await service.updateItem('live', { currency: null });
     expect((await shown())[1].currency).toBe('IQD');
+  });
+
+  it('shows the text written under a product, until it is removed', async () => {
+    const note = {
+      noteEn: 'Jewellery price based on the current gold price',
+      noteAr: 'سعر المجوهرات حسب سعر الذهب الحالي',
+      noteCkb: 'نرخی خشڵ بەپێی نرخی ئێستای زێڕە',
+    };
+    const none = { noteEn: null, noteAr: null, noteCkb: null };
+    await service.createItem('rings', { nameEn: 'Necklace', price: 900, ...note });
+    // The ring was saved before products had a note.
+    expect(await shown()).toMatchObject([none, note]);
+    expect((await service.adminView()).groups[0].items).toMatchObject([none, note]);
+
+    send.mockClear();
+    await service.updateItem('ring', { noteEn: 'Handmade' });
+    expect(sent('gold:updated')).toHaveLength(1);
+    await service.updateItem('ring', { price: 120 });
+    expect((await shown())[0]).toMatchObject({ price: 120, noteEn: 'Handmade', noteAr: null });
+    await service.updateItem('ring', { noteEn: null });
+    expect((await shown())[0]).toMatchObject(none);
+  });
+
+  it('checks the note of a request', async () => {
+    const check = async (body: Row) => {
+      const dto = plainToInstance(UpdateItemDto, body);
+      return { dto, bad: (await validate(dto)).map((e) => e.property) };
+    };
+    expect((await check({ noteEn: '  Handmade ' })).dto.noteEn).toBe('Handmade');
+    expect((await check({ noteCkb: '  ' })).dto.noteCkb).toBeNull();
+    expect((await check({ noteAr: 'a'.repeat(300) })).bad).toEqual([]);
+    expect((await check({ noteAr: 'a'.repeat(301) })).bad).toEqual(['noteAr']);
+    expect((await check({ noteEn: 5 })).bad).toEqual(['noteEn']);
   });
 
   it('refuses half a pricing, whatever the item already has', async () => {

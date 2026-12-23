@@ -7,6 +7,8 @@ import 'package:azin_forex/core/network/api_client.dart';
 import 'package:azin_forex/core/network/websocket_client.dart';
 import 'package:azin_forex/core/theme/app_theme.dart';
 import 'package:azin_forex/features/gold_prices/data/gold_prices_datasource.dart';
+import 'package:azin_forex/features/gold_prices/data/product_prefs.dart';
+import 'package:azin_forex/features/gold_prices/data/slides_datasource.dart';
 import 'package:azin_forex/features/gold_prices/presentation/gold_prices_page.dart';
 import 'package:azin_forex/features/wallet/data/wallet_datasource.dart';
 import 'package:azin_forex/features/wallet/data/wallet_models.dart';
@@ -76,6 +78,11 @@ class FakeWallet implements WalletDatasource {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class NoSlides implements SlidesDatasource {
+  @override
+  Future<List<Slide>> load() async => const [];
 }
 
 class FakeGold implements GoldPricesDatasource {
@@ -440,21 +447,33 @@ void main() {
   group('gold prices', () {
     Finder inCard(String id, Finder f) => find.descendant(of: find.byKey(ValueKey('goldCard_$id')), matching: f);
 
-    testWidgets('show every price as a product card under its group', (tester) async {
-      await pumpPage(tester, GoldPricesPage(datasource: FakeGold()));
+    /// The price on a card: the figure, and the currency on a line of its own.
+    void expectPrice(String id, String price, String currency) {
+      expect(inCard(id, find.text(price)), findsOneWidget);
+      expect(inCard(id, find.text(currency)), findsOneWidget);
+    }
+
+    Widget goldPage(GoldPricesDatasource data, {Stream<dynamic> Function(String event)? events}) =>
+        GoldPricesPage(datasource: data, slides: NoSlides(), prefs: ProductPrefs(), events: events);
+
+    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+    testWidgets('show every price as a product card that names its group', (tester) async {
+      await pumpPage(tester, goldPage(FakeGold()));
 
       expect(find.byKey(const ValueKey('goldTab_all')), findsOneWidget);
       expect(find.byKey(const ValueKey('goldTab_g1')), findsOneWidget);
       expect(find.byKey(const ValueKey('goldTab_g2')), findsOneWidget);
       expect(find.text('Updated 5 min ago'), findsOneWidget);
-      expect(find.textContaining('2 prices', findRichText: true), findsOneWidget);
+      expect(find.text('3 products'), findsOneWidget);
 
       // Each card names its group, since "Selling" alone says nothing.
       expect(inCard('i1', find.text('Gold 21K')), findsOneWidget);
       expect(inCard('i1', find.text('Selling')), findsOneWidget);
-      expect(inCard('i1', find.text('per mithqal')), findsOneWidget);
-      expect(inCard('i1', find.text('1,250,000 IQD', findRichText: true)), findsOneWidget);
-      expect(inCard('i2', find.text('1,235,000.50 IQD', findRichText: true)), findsOneWidget);
+      expectPrice('i1', '1,250,000.00', 'IQD');
+      expectPrice('i2', '1,235,000.50', 'IQD');
+      // A price can be a piece of jewellery: nothing says what weight it is for.
+      expect(find.textContaining('mithqal', findRichText: true), findsNothing);
 
       // No picture: a drawn bar stamped with the karat.
       expect(inCard('i1', find.byKey(const ValueKey('goldArt'))), findsOneWidget);
@@ -462,23 +481,25 @@ void main() {
       // With a picture: the photo is used (the test network fails, so the art stands in).
       await tester.scrollUntilVisible(find.byKey(const ValueKey('goldCard_i3')), 200, scrollable: find.byType(Scrollable).first);
       expect(inCard('i3', find.byType(Image)), findsOneWidget);
-      expect(inCard('i3', find.text('per piece')), findsOneWidget);
+      expect(find.textContaining('per piece', findRichText: true), findsNothing);
     });
 
     testWidgets('a group tab shows only that group, and All shows them all again', (tester) async {
-      await pumpPage(tester, GoldPricesPage(datasource: FakeGold()));
+      await pumpPage(tester, goldPage(FakeGold()));
+      await tester.ensureVisible(find.byKey(const ValueKey('goldTab_g2')));
       await tester.tap(find.byKey(const ValueKey('goldTab_g2')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('goldCard_i1')), findsNothing);
       expect(find.byKey(const ValueKey('goldCard_i3')), findsOneWidget);
 
+      await tester.ensureVisible(find.byKey(const ValueKey('goldTab_all')));
       await tester.tap(find.byKey(const ValueKey('goldTab_all')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('goldCard_i1')), findsOneWidget);
     });
 
     testWidgets('a card opens the product sheet, which links to the rest of its group', (tester) async {
-      await pumpPage(tester, GoldPricesPage(datasource: FakeGold()));
+      await pumpPage(tester, goldPage(FakeGold()));
       await tester.tap(find.byKey(const ValueKey('goldCard_i1')));
       await tester.pumpAndSettle();
 
@@ -486,8 +507,9 @@ void main() {
       Finder inSheet(Finder f) => find.descendant(of: sheet, matching: f);
       expect(inSheet(find.text('Selling')), findsOneWidget);
       expect(inSheet(find.text('Price')), findsOneWidget);
-      expect(inSheet(find.text('1,250,000 IQD', findRichText: true)), findsOneWidget);
-      expect(inSheet(find.text('More in Gold 21K')), findsOneWidget);
+      expect(inSheet(find.text('1,250,000.00 IQD', findRichText: true)), findsOneWidget);
+      expect(inSheet(find.textContaining('mithqal', findRichText: true)), findsNothing);
+      expect(inSheet(find.text('More products')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('goldMore_i2')));
       await tester.pumpAndSettle();
@@ -496,24 +518,28 @@ void main() {
     });
 
     testWidgets('in Arabic, names are translated and prices stay left to right', (tester) async {
-      await pumpPage(tester, GoldPricesPage(datasource: FakeGold()), locale: const Locale('ar'));
+      await pumpPage(tester, goldPage(FakeGold()), locale: const Locale('ar'));
       expect(inCard('i1', find.text('ذهب عيار 21')), findsOneWidget);
       expect(inCard('i1', find.text('بيع')), findsOneWidget);
-      expect(inCard('i1', find.text('لكل مثقال')), findsOneWidget);
-      expect(inCard('i1', find.text('1,250,000 IQD', findRichText: true)), findsOneWidget);
+      expect(find.textContaining('مثقال', findRichText: true), findsNothing);
+      expectPrice('i1', '1,250,000.00', 'IQD');
       expect(find.byKey(const ValueKey('goldTab_g2')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('goldTab_g2')), matching: find.text('Coins')), findsOneWidget); // no Arabic name
       expect(find.text('الكل'), findsOneWidget);
-      expect(find.textContaining('سعران', findRichText: true), findsOneWidget); // the dual, not "2 أسعار"
+      expect(find.text('3 منتجات'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('goldTab_g1')));
+      await tester.tap(find.byKey(const ValueKey('goldTab_g1')));
+      await tester.pumpAndSettle();
+      expect(find.text('منتجان'), findsOneWidget); // the dual, not "2 منتجات"
     });
 
     group('live prices', () {
       late Map<String, StreamController<dynamic>> server;
-      setUp(() => server = {for (final name in ['gold:updated', 'gold:prices', 'connected']) name: StreamController.broadcast()});
+      setUp(() => server = {for (final name in ['gold:updated', 'gold:prices', 'connected', 'online:count']) name: StreamController.broadcast()});
 
       Future<LiveGold> open(WidgetTester tester, {Locale locale = const Locale('en')}) async {
         final gold = LiveGold();
-        await pumpPage(tester, GoldPricesPage(datasource: gold, events: (name) => server[name]!.stream), locale: locale);
+        await pumpPage(tester, goldPage(gold, events: (name) => server[name]!.stream), locale: locale);
         return gold;
       }
 
@@ -532,21 +558,21 @@ void main() {
 
       testWidgets('move on the card and in the open sheet without a reload', (tester) async {
         final gold = await open(tester);
-        expect(inCard('ring', text('2,000 USD')), findsOneWidget);
+        expectPrice('ring', '2,000.00', 'USD');
         expect(inCard('ring', live('ring')), findsOneWidget);
         expect(live('fixed'), findsNothing);
         expect(find.text('Live prices'), findsOneWidget);
 
         await tick(tester, prices({'ring': 2010.55, 'gone': 5}));
-        expect(inCard('ring', text('2,010.55 USD')), findsOneWidget);
-        expect(inCard('fixed', text('500 USD')), findsOneWidget);
+        expectPrice('ring', '2,010.55', 'USD');
+        expectPrice('fixed', '500.00', 'USD');
 
         await tester.tap(find.byKey(const ValueKey('goldCard_ring')));
         await tester.pumpAndSettle();
         final sheet = find.byKey(const ValueKey('goldSheet'));
         expect(find.descendant(of: sheet, matching: text('2,010.55 USD')), findsOneWidget);
         await tick(tester, prices({'ring': 2011}));
-        expect(find.descendant(of: sheet, matching: text('2,011 USD')), findsOneWidget);
+        expect(find.descendant(of: sheet, matching: text('2,011.00 USD')), findsOneWidget);
         expect(find.text('Live price: it moves with the market'), findsOneWidget);
         expect(gold.loads, 1);
       });
@@ -563,7 +589,7 @@ void main() {
         expect(live('ring'), findsNothing);
         expect(find.text('Live prices'), findsNothing);
         expect(find.textContaining('Updated'), findsOneWidget);
-        expect(inCard('ring', text('2,010 USD')), findsOneWidget);
+        expectPrice('ring', '2,010.00', 'USD');
 
         await tick(tester, prices({'ring': 2020}));
         expect(live('ring'), findsOneWidget);
@@ -575,7 +601,7 @@ void main() {
         gold.ring = {'price': 1999, 'isLive': false};
         server['gold:updated']!.add(null);
         await tester.pumpAndSettle();
-        expect(inCard('ring', text('1,999 USD')), findsOneWidget);
+        expectPrice('ring', '1,999.00', 'USD');
         expect(live('ring'), findsNothing);
         expect(gold.loads, 2);
       });
@@ -585,27 +611,27 @@ void main() {
         gold.ring = {'price': 5250000, 'isLive': true, 'currency': 'IQD'};
         server['gold:updated']!.add(null);
         await tester.pumpAndSettle();
-        expect(inCard('ring', text('5,250,000 IQD')), findsOneWidget);
-        expect(inCard('fixed', text('500 USD')), findsOneWidget); // none of its own: the page's
+        expectPrice('ring', '5,250,000.00', 'IQD');
+        expectPrice('fixed', '500.00', 'USD'); // none of its own: the page's
 
         // Opened from the other product: each row keeps its own currency.
         await tester.tap(find.byKey(const ValueKey('goldCard_fixed')));
         await tester.pumpAndSettle();
         Finder inSheet(Finder f) => find.descendant(of: find.byKey(const ValueKey('goldSheet')), matching: f);
-        expect(inSheet(text('500 USD')), findsOneWidget);
-        expect(inSheet(text('5,250,000 IQD')), findsOneWidget);
+        expect(inSheet(text('500.00 USD')), findsOneWidget);
+        expect(inSheet(text('5,250,000.00 IQD')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('goldMore_ring')));
         await tester.pumpAndSettle();
-        expect(inSheet(text('5,250,000 IQD')), findsOneWidget);
-        expect(inSheet(text('500 USD')), findsOneWidget);
+        expect(inSheet(text('5,250,000.00 IQD')), findsOneWidget);
+        expect(inSheet(text('500.00 USD')), findsOneWidget);
 
         // The admin changes it while the sheet is open.
         gold.ring = {'price': 4000, 'isLive': true, 'currency': 'USD'};
         server['gold:updated']!.add(null);
         await tester.pumpAndSettle();
-        expect(inSheet(text('4,000 USD')), findsOneWidget);
+        expect(inSheet(text('4,000.00 USD')), findsOneWidget);
         await tick(tester, prices({'ring': 4001}));
-        expect(inSheet(text('4,001 USD')), findsOneWidget);
+        expect(inSheet(text('4,001.00 USD')), findsOneWidget);
       });
 
       testWidgets('load again when the connection comes back', (tester) async {
@@ -613,7 +639,7 @@ void main() {
         gold.ring = {'price': 3000000, 'isLive': true, 'currency': 'IQD'};
         server['connected']!.add(null);
         await tester.pumpAndSettle();
-        expect(inCard('ring', text('3,000,000 IQD')), findsOneWidget);
+        expectPrice('ring', '3,000,000.00', 'IQD');
       });
 
       testWidgets('load again when the app comes back', (tester) async {
@@ -626,7 +652,7 @@ void main() {
           tester.binding.handleAppLifecycleStateChanged(s);
         }
         await tester.pumpAndSettle();
-        expect(inCard('ring', text('2,100 USD')), findsOneWidget);
+        expectPrice('ring', '2,100.00', 'USD');
       });
 
       testWidgets('ignore events that make no sense', (tester) async {
@@ -635,7 +661,7 @@ void main() {
           await tick(tester, bad);
         }
         expect(tester.takeException(), isNull);
-        expect(inCard('ring', text('2,000 USD')), findsOneWidget);
+        expectPrice('ring', '2,000.00', 'USD');
       });
 
       testWidgets('fit in Arabic with large text', (tester) async {
@@ -645,16 +671,14 @@ void main() {
         await tick(tester, prices({'ring': 123456789.55}));
         expect(tester.takeException(), isNull);
         expect(find.text('أسعار مباشرة'), findsOneWidget);
-        expect(inCard('ring', text('123,456,789.55 USD')), findsOneWidget);
+        expectPrice('ring', '123,456,789.55', 'USD');
       });
     });
 
     testWidgets('render in the light theme too', (tester) async {
-      await pumpPage(tester, GoldPricesPage(datasource: FakeGold()), theme: AppTheme.lightTheme);
+      await pumpPage(tester, goldPage(FakeGold()), theme: AppTheme.lightTheme);
       expect(tester.takeException(), isNull);
       expect(inCard('i1', find.byKey(const ValueKey('goldArt'))), findsOneWidget);
-      final bar = tester.widget<SliverAppBar>(find.byType(SliverAppBar));
-      expect(bar.backgroundColor!.computeLuminance(), lessThan(0.1)); // the white title stays readable
     });
   });
 }

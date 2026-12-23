@@ -45,7 +45,22 @@ export interface GoldNames {
   nameCkb: string | null;
 }
 
-export interface GoldItem extends GoldNames {
+/** The text shown under a product, e.g. that its price follows the gold price. */
+export interface GoldNote {
+  noteEn: string | null;
+  noteAr: string | null;
+  noteCkb: string | null;
+}
+
+/** A note being typed. */
+export type NoteDraft = { [K in keyof GoldNote]: string };
+
+export const emptyNote: NoteDraft = { noteEn: '', noteAr: '', noteCkb: '' };
+
+/** As long as the server accepts. */
+export const MAX_NOTE = 300;
+
+export interface GoldItem extends GoldNames, GoldNote {
   id: string;
   /** The fixed price, or the last price the formula gave (0: none yet, so the app does not show it). */
   price: number;
@@ -133,10 +148,9 @@ export function withLivePrices(view: GoldAdminView, quotes: LiveQuotes): GoldAdm
   return { ...view, groups: view.groups.map((g) => ({ ...g, items: g.items.map(price) })) };
 }
 
-/** "1,250,000" or "85.50", the way the app shows prices. */
+/** "1,250,000.00" or "85.50", the way the app shows prices: always two decimals. */
 export function formatPrice(n: number): string {
-  const digits = Number.isInteger(n) ? 0 : 2;
-  return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** What the app shows: active groups with their active items, and no empty groups. */
@@ -159,6 +173,12 @@ export function nameIn(x: GoldNames, lang: GoldLang): string {
   if (lang === 'ar') return x.nameAr || x.nameEn;
   if (lang === 'ckb') return x.nameCkb || x.nameEn;
   return x.nameEn;
+}
+
+/** The note in `lang`, or in a language it was written in, like the app does. */
+export function noteIn(x: GoldNote, lang: GoldLang): string | null {
+  const own = { en: x.noteEn, ar: x.noteAr, ckb: x.noteCkb }[lang];
+  return own || x.noteEn || x.noteCkb || x.noteAr || null;
 }
 
 /** Moves the element at `index` one place up (-1) or down (+1); returns the new id order. */
