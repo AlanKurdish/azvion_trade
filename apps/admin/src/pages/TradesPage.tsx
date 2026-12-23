@@ -78,7 +78,7 @@ export default function TradesPage() {
 
   const loadUsers = useCallback(async () => {
     try {
-      const { data } = await api.get('/users');
+      const { data } = await api.get('/users?limit=1000');
       setUsers(data.users || data);
     } catch {}
   }, []);

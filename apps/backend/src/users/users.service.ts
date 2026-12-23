@@ -7,7 +7,7 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { AdminUpdateUserDto } from './dto/update-user.dto';
-import { normalizeIraqiPhone, phoneVariants } from '../auth/phone.util';
+import { normalizeIraqiPhone, phoneSearchTerm, phoneVariants, searchWords } from '../auth/phone.util';
 
 /** One user as the app's profile and the admin's user page show it. */
 const profileSelect = {
@@ -57,10 +57,16 @@ export class UsersService {
     return user;
   }
 
-  async findAll(page = 1, limit = 20) {
+  /** [search] looks through every account, not only this page: a phone number in any spelling, or a name. */
+  async findAll(page = 1, limit = 20, search?: string) {
     const skip = (page - 1) * limit;
     // List USER and SHOP accounts (exclude ADMIN from this listing)
-    const where = { role: { in: ['USER', 'SHOP'] as Array<'USER' | 'SHOP'> } };
+    const where = {
+      role: { in: ['USER', 'SHOP'] as Array<'USER' | 'SHOP'> },
+      AND: searchWords(search).map((w) => ({
+        OR: [{ phone: { contains: phoneSearchTerm(w) } }, { firstName: { contains: w } }, { lastName: { contains: w } }],
+      })),
+    };
     const [users, total] = await Promise.all([
       this.prisma.user.findMany({
         where,

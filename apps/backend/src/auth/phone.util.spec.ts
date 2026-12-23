@@ -1,4 +1,4 @@
-import { maskPhone, normalizeIraqiPhone, phoneVariants } from './phone.util';
+import { maskPhone, normalizeIraqiPhone, phoneSearchTerm, phoneVariants, searchWords } from './phone.util';
 
 describe('normalizeIraqiPhone', () => {
   it.each([
@@ -38,5 +38,39 @@ describe('phoneVariants', () => {
 describe('maskPhone', () => {
   it('keeps only the last three digits', () => {
     expect(maskPhone('+9647501234567')).toBe('***567');
+  });
+});
+
+describe('phoneSearchTerm', () => {
+  it.each(['9647501234567', '+9647501234567', '009647501234567', '07501234567', '7501234567', '٠٧٥٠١٢٣٤٥٦٧'])(
+    '%s is found however the number is stored',
+    (typed) => {
+      for (const stored of phoneVariants('+9647501234567')) expect(stored).toContain(phoneSearchTerm(typed));
+    },
+  );
+
+  it('works while the number is still being typed', () => {
+    expect('+9647501234567').toContain(phoneSearchTerm('0750'));
+    expect('07501234567').toContain(phoneSearchTerm('+964750'));
+  });
+
+  it('leaves short numbers and other logins as typed', () => {
+    expect(phoneSearchTerm('0012')).toBe('0012');
+    expect(phoneSearchTerm('964')).toBe('964');
+    expect(phoneSearchTerm('07')).toBe('07');
+    expect(phoneSearchTerm('admin@admin.com')).toBe('admin@admin.com');
+  });
+});
+
+describe('searchWords', () => {
+  it('splits a name but keeps a spaced phone number together', () => {
+    expect(searchWords('  Sara  Ali ')).toEqual(['Sara', 'Ali']);
+    expect(searchWords('+964 750 123 4567')).toEqual(['+9647501234567']);
+    expect(searchWords('\u200e0750 123 4567\u200f')).toEqual(['07501234567']);
+    expect(searchWords('0750 Sara')).toEqual(['0750', 'Sara']);
+    // Payment numbers are searched with the same words and keep their dashes
+    expect(searchWords('123-456')).toEqual(['123-456']);
+    expect(searchWords('   ')).toEqual([]);
+    expect(searchWords(undefined)).toEqual([]);
   });
 });

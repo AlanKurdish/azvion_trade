@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
+import { phoneSearchTerm, searchWords } from '../auth/phone.util';
 import { detectImage, isStoredName, MIME_BY_EXT, receiptsDir, saveImage } from '../common/storage';
 import {
   AdminListQueryDto,
@@ -92,11 +93,6 @@ const SETTING_KEYS = {
 type Actor = { id: string | null; role: 'USER' | 'ADMIN' };
 
 const userSelect = { id: true, phone: true, firstName: true, lastName: true } as const;
-
-/** Up to five words of a search box, so a full name finds the user. */
-function searchWords(search?: string): string[] {
-  return (search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
-}
 
 @Injectable()
 export class WalletService {
@@ -336,7 +332,11 @@ export class WalletService {
                 { paymentNumber: { contains: w } },
                 {
                   user: {
-                    OR: [{ phone: { contains: w } }, { firstName: { contains: w } }, { lastName: { contains: w } }],
+                    OR: [
+                      { phone: { contains: phoneSearchTerm(w) } },
+                      { firstName: { contains: w } },
+                      { lastName: { contains: w } },
+                    ],
                   },
                 },
               ],

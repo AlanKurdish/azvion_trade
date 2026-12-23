@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import api from '../lib/api';
 import { Plus, Search, X } from 'lucide-react';
 
+const PAGE_SIZE = 20;
+
 export default function UsersPage() {
   const { t } = useTranslation();
   const [users, setUsers] = useState<any[]>([]);
@@ -15,16 +17,30 @@ export default function UsersPage() {
   const [apiError, setApiError] = useState('');
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const loadUsers = async () => {
-    try {
-      const { data } = await api.get(`/users?page=${page}&limit=20`);
-      setUsers(data.users);
-      setTotal(data.total);
-    } catch {}
-  };
+  // Wait for the admin to stop typing before searching
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  useEffect(() => { loadUsers(); }, [page]);
+  // The server searches every account, not only the ones on this page
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/users', { params: { page, limit: PAGE_SIZE, ...(query ? { search: query } : {}) } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        setUsers(data.users);
+        setTotal(data.total);
+      })
+      .catch(() => { /* keep the list that is shown */ });
+    return () => { cancelled = true; };
+  }, [page, query, reloadKey]);
 
   const validate = () => {
     const errs: Record<string, string> = {};
@@ -53,7 +69,7 @@ export default function UsersPage() {
       setShowCreate(false);
       setForm({ phone: '', password: '', firstName: '', lastName: '' });
       setErrors({});
-      loadUsers();
+      setReloadKey((k) => k + 1);
     } catch (err: any) {
       const msg = err.response?.data?.message;
       if (typeof msg === 'string') setApiError(msg);
@@ -63,12 +79,6 @@ export default function UsersPage() {
       setCreating(false);
     }
   };
-
-  const filtered = search
-    ? users.filter((u) =>
-        (u.phone + (u.firstName || '') + (u.lastName || '')).toLowerCase().includes(search.toLowerCase())
-      )
-    : users;
 
   return (
     <div>
@@ -106,7 +116,7 @@ export default function UsersPage() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((user) => (
+            {users.map((user) => (
               <tr key={user.id} className="border-b border-[#334155]/50 hover:bg-white/5">
                 <td className="px-6 py-4">{user.phone}</td>
                 <td className="px-6 py-4">{user.firstName} {user.lastName}</td>
@@ -130,14 +140,14 @@ export default function UsersPage() {
             ))}
           </tbody>
         </table>
-        {filtered.length === 0 && <p className="text-center py-8 text-gray-400">{t('users.noUsers')}</p>}
+        {users.length === 0 && <p className="text-center py-8 text-gray-400">{t('users.noUsers')}</p>}
       </div>
 
       <div className="flex justify-between items-center mt-4 text-sm text-gray-400">
-        <span>{t('users.showing', { count: filtered.length, total: total })}</span>
+        <span>{t('users.showing', { count: users.length, total })}</span>
         <div className="flex gap-2">
           <button disabled={page <= 1} onClick={() => setPage(page - 1)} className="px-3 py-1 bg-[#1e293b] rounded disabled:opacity-30">{t('users.prev')}</button>
-          <button disabled={users.length < 20} onClick={() => setPage(page + 1)} className="px-3 py-1 bg-[#1e293b] rounded disabled:opacity-30">{t('users.next')}</button>
+          <button disabled={page * PAGE_SIZE >= total} onClick={() => setPage(page + 1)} className="px-3 py-1 bg-[#1e293b] rounded disabled:opacity-30">{t('users.next')}</button>
         </div>
       </div>
 

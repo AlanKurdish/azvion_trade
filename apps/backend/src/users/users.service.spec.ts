@@ -4,6 +4,16 @@ import { PrismaService } from '../prisma/prisma.service';
 
 type Row = Record<string, any>;
 
+/** The parts of a Prisma filter the list uses; `contains` ignores case, as MySQL does. */
+function matches(row: Row, where: Row): boolean {
+  return Object.entries(where).every(([key, want]) => {
+    if (key === 'AND') return want.every((w: Row) => matches(row, w));
+    if (key === 'OR') return want.some((w: Row) => matches(row, w));
+    if (want.in) return want.in.includes(row[key]);
+    return String(row[key] ?? '').toLowerCase().includes(want.contains.toLowerCase());
+  });
+}
+
 class FakePrisma {
   rows: Row[] = [];
 
@@ -17,6 +27,9 @@ class FakePrisma {
       const row = this.rows.find((r) => where.phone.in.includes(r.phone) && r.id !== where.id?.not);
       return row ? this.pick(row, select) : null;
     },
+    findMany: async ({ where, skip, take, select }: Row) =>
+      this.rows.filter((r) => matches(r, where)).slice(skip, skip + take).map((r) => this.pick(r, select)),
+    count: async ({ where }: Row) => this.rows.filter((r) => matches(r, where)).length,
     findUnique: async ({ where, select }: Row) => {
       const row = this.rows.find((r) => r.id === where.id);
       return row ? this.pick(row, select) : null;
@@ -85,5 +98,33 @@ describe('UsersService', () => {
     const saved = await service.update('signup', { firstName: 'Sarah' });
     expect(saved).toEqual(await service.findOne('signup'));
     expect(saved).toMatchObject({ firstName: 'Sarah', gender: 'FEMALE', age: 30, balance: { amount: '250.00' } });
+  });
+
+  describe('the admin list', () => {
+    beforeEach(() => {
+      prisma.rows = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, phone: `${2000 + i}`, firstName: 'New', role: 'USER' }));
+      prisma.rows.push(
+        { id: 'far', phone: '07701234567', firstName: 'Sara', lastName: 'Ali', role: 'USER', isActive: false },
+        { id: 'boss', phone: '+9647701234568', firstName: 'Sara', lastName: 'Admin', role: 'ADMIN', isActive: true },
+      );
+    });
+
+    const find = async (text?: string) => (await service.findAll(1, 20, text)).users.map((u) => u.id);
+
+    it.each(['9647701234567', '+9647701234567', '07701234567', '0770 123 4567', '7701234567', 'sara', 'Sara Ali', 'ali sara'])(
+      'finds an account far down the list by %s, also when it is deactivated',
+      async (text) => {
+        expect(await find(text)).toEqual(['far']);
+      },
+    );
+
+    it('counts only what was found, and pages through everything without a search', async () => {
+      expect(await service.findAll(1, 20, 'new')).toMatchObject({ total: 30, page: 1 });
+      expect(await service.findAll(2, 20, 'new')).toMatchObject({ total: 30, page: 2 });
+      expect((await service.findAll(2, 20, 'new')).users).toHaveLength(10);
+      expect((await service.findAll(1, 20, '  ')).total).toBe(31);
+      expect((await service.findAll()).total).toBe(31);
+      expect(await find('nobody')).toEqual([]);
+    });
   });
 });
