@@ -5,10 +5,28 @@ class PositionsDatasource {
   final ApiClient _apiClient;
   PositionsDatasource(this._apiClient);
 
+  /// The open trades, each `symbol` with the pair its price is compared with (`compare`), if any.
   Future<List<dynamic>> getOpenPositions() async {
-    final response = await _apiClient.dio.get(ApiConstants.openTrades);
-    if (response.data is List) return response.data;
-    return [];
+    final pairs = _compared(); // meanwhile
+    final trades = (await _apiClient.dio.get(ApiConstants.openTrades)).data;
+    if (trades is! List) return [];
+    final compared = await pairs;
+    for (final trade in trades) {
+      final symbol = trade['symbol'];
+      if (symbol is Map) symbol['compare'] = compared[trade['symbolId']];
+    }
+    return trades;
+  }
+
+  /// What the price of each pair is compared with, by the id of the pair. The trades themselves
+  /// don't tell, and are shown without it when the pairs cannot be loaded.
+  Future<Map<Object?, Object?>> _compared() async {
+    try {
+      final pairs = (await _apiClient.dio.get(ApiConstants.symbols)).data;
+      return {if (pairs is List) for (final pair in pairs) pair['id']: pair['compare']};
+    } catch (_) {
+      return const {};
+    }
   }
 
   Future<Map<String, dynamic>> getHistory({int page = 1, int limit = 20, DateTime? fromDate, DateTime? toDate}) async {

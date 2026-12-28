@@ -4,6 +4,7 @@ import 'package:azin_forex/core/network/api_client.dart';
 import 'package:azin_forex/core/network/websocket_client.dart';
 import 'package:azin_forex/core/theme/app_theme.dart';
 import 'package:azin_forex/features/gold_prices/presentation/gold_prices_page.dart';
+import 'package:azin_forex/features/positions/presentation/pages/positions_page.dart';
 import 'package:azin_forex/features/profile/presentation/pages/demo_profile_page.dart';
 import 'package:azin_forex/features/profile/presentation/pages/profile_page.dart';
 import 'package:azin_forex/features/trade/presentation/pages/symbols_page.dart';
@@ -239,6 +240,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('100.00'), findsOneWidget);
     expect(find.text(r'$102.00'), findsOneWidget);
+  });
+
+  group('an active trade', () {
+    final compared = find.descendant(of: find.byKey(const Key('order_t1')), matching: find.byKey(const ValueKey('comparison')));
+
+    setUp(() {
+      server.answers['/trades/open'] = [
+        {
+          'id': 't1',
+          'symbolId': 'bar',
+          'symbol': {'displayName': 'Silver bar', 'mtSymbol': 'XAGUSD', 'name': 'Silver bar'},
+          'type': 'BUY',
+          'customerPrice': '97',
+          'commission': '2',
+          'openedAt': '2026-12-28T09:30:00.000Z',
+        },
+      ];
+    });
+
+    testWidgets('has the price to compare with under it, in dollars like the trade itself', (tester) async {
+      await sl<CurrencyPrefs>().choose(PriceCurrency.iqd);
+      await open(tester, const PositionsPage());
+      expect(compared, findsNothing); // no price yet
+      await price(tester, compare: {'price': 64.3, 'priceIqd': 103844.5});
+      expect(find.text('95.00 → 100.00'), findsOneWidget);
+      expect(find.descendant(of: compared, matching: find.text('1 kilo silver')), findsOneWidget);
+      expect(find.descendant(of: compared, matching: find.text('64.30 USD')), findsOneWidget);
+    });
+
+    testWidgets('is shown without it when the pair has none, or the pairs cannot be loaded', (tester) async {
+      server.answers.remove('/symbols');
+      await open(tester, const PositionsPage());
+      await price(tester, compare: {'price': 64.3, 'priceIqd': 103844.5});
+      expect(find.text('95.00 → 100.00'), findsOneWidget);
+      expect(compared, findsNothing);
+    });
+
+    for (final locale in ['en', 'ar', 'ckb']) {
+      testWidgets('with it fits a small phone ($locale)', (tester) async {
+        await open(tester, const PositionsPage(), size: const Size(320, 640), locale: Locale(locale));
+        await price(tester, compare: {'price': 115497.81, 'priceIqd': 186528963.15});
+        expect(compared, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('products', () {

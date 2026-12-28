@@ -5,6 +5,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/price_format.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
+import '../../../trade/presentation/widgets/comparison_line.dart';
 import '../bloc/positions_bloc.dart';
 
 const _tabular = [FontFeature.tabularFigures()];
@@ -215,6 +216,7 @@ class _OrderRow extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (trade['symbol'] case final Map<String, dynamic> symbol) ComparisonLine(symbol: symbol, live: price),
                 AnimatedSize(
                   duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
                   alignment: Alignment.topCenter,

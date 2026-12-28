@@ -7,13 +7,15 @@ import '../../../../l10n/app_localizations.dart';
 /// Under the price of a pair: the price of the one the admin chose to compare it with, such as
 /// 1 kilo of silver under a bar of 1.5. Nothing without one, or before its first price.
 class ComparisonLine extends StatelessWidget {
-  const ComparisonLine({super.key, required this.symbol, required this.live, required this.currency});
+  const ComparisonLine({super.key, required this.symbol, required this.live, this.currency});
 
   final Map<String, dynamic> symbol;
 
   /// The newest `price:update` of the pair, which brings this price with it.
   final Map<String, dynamic>? live;
-  final CurrencyPrefs currency;
+
+  /// Left out where prices are always in dollars, as those of a trade are.
+  final CurrencyPrefs? currency;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +28,8 @@ class ComparisonLine extends StatelessWidget {
     final name = metal is String
         ? AppLocalizations.of(context).tr(metal == 'XAGUSD' ? 'silverOunce' : 'goldOunce')
         : '${other['displayName'] ?? ''}';
-    final price = currency.amount(usd.toDouble(), iqd: (now['priceIqd'] as num?)?.toDouble());
+    final dollars = usd.toDouble();
+    final price = currency?.amount(dollars, iqd: (now['priceIqd'] as num?)?.toDouble()) ?? dollars;
     return Container(
       key: const ValueKey('comparison'),
       margin: const EdgeInsets.only(top: 10),
@@ -46,7 +49,7 @@ class ComparisonLine extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Text(
-            '${formatPrice(price)} ${currency.shown.code}',
+            '${formatPrice(price)} ${(currency?.shown ?? PriceCurrency.usd).code}',
             textDirection: TextDirection.ltr,
             style: TextStyle(
               fontSize: 14,
