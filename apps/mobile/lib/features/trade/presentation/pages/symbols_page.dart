@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../bloc/symbols_bloc.dart';
+import '../widgets/comparison_line.dart';
 import 'trade_detail_page.dart';
+import '../../../../core/currency/currency_prefs.dart';
+import '../../../../core/currency/currency_switch.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/network/websocket_client.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -21,6 +24,7 @@ class SymbolsPage extends StatefulWidget {
 
 class _SymbolsPageState extends State<SymbolsPage> {
   final WebSocketClient _wsClient = sl<WebSocketClient>();
+  final CurrencyPrefs _currency = sl<CurrencyPrefs>();
   final Map<String, Map<String, dynamic>> _livePrices = {};
   StreamSubscription? _priceSub;
   List<String> _subscribedSymbols = [];
@@ -34,6 +38,7 @@ class _SymbolsPageState extends State<SymbolsPage> {
   void initState() {
     super.initState();
     _loadUserRole();
+    _currency.addListener(_currencyChanged);
     _priceSub = _wsClient.on('price:update').listen((data) {
       if (data is Map<String, dynamic> && data['symbol'] != null) {
         // Key by symbolId if available (formula prices), otherwise by mtSymbol
@@ -44,6 +49,8 @@ class _SymbolsPageState extends State<SymbolsPage> {
       }
     });
   }
+
+  void _currencyChanged() => setState(() {});
 
   Future<void> _loadUserRole() async {
     const storage = FlutterSecureStorage();
@@ -71,6 +78,7 @@ class _SymbolsPageState extends State<SymbolsPage> {
 
   @override
   void dispose() {
+    _currency.removeListener(_currencyChanged);
     _priceSub?.cancel();
     if (_subscribedSymbols.isNotEmpty) {
       _wsClient.unsubscribePrices(_subscribedSymbols);
@@ -90,12 +98,15 @@ class _SymbolsPageState extends State<SymbolsPage> {
     }
   }
 
-  List<dynamic> _filterSymbols(List<dynamic> symbols) {
-    if (_selectedCategoryId.isEmpty) return symbols;
-    if (_selectedCategoryId == 'uncat') {
-      return symbols.where((s) => s['categoryId'] == null).toList();
-    }
-    return symbols.where((s) => s['categoryId'] == _selectedCategoryId).toList();
+  /// The pairs under their categories, in the admin's order; those of no shown category come last,
+  /// under null. Empty categories are left out.
+  List<(Map<String, dynamic>?, List<dynamic>)> _sections(List<dynamic> symbols, List<dynamic> categories) {
+    final ids = {for (final cat in categories) cat['id']};
+    return [
+      for (final cat in categories)
+        (cat as Map<String, dynamic>, symbols.where((s) => s['categoryId'] == cat['id']).toList()),
+      (null, symbols.where((s) => !ids.contains(s['categoryId'])).toList()),
+    ].where((section) => section.$2.isNotEmpty).toList();
   }
 
   /// At least one pair can be traded now (MT5 trade mode 4).
@@ -162,19 +173,35 @@ class _SymbolsPageState extends State<SymbolsPage> {
               }
 
               final categories = state.categories;
-              final hasUncategorized = state.symbols.any((s) => s['categoryId'] == null);
-              final filtered = _filterSymbols(state.symbols);
+              final sections = _sections(state.symbols, categories);
+              final hasUncategorized = sections.any((s) => s.$1 == null);
+              final chosen = sections.where((s) => (s.$1?['id'] ?? 'uncat') == _selectedCategoryId);
 
               // Only show symbols whose market is open (tradeMode == 4).
               // Symbols with no live price yet are kept visible while we wait
               // for the first WebSocket tick.
-              final visible = filtered.where((sym) {
+              bool isOpen(dynamic sym) {
                 final lp = _livePrices[sym['id']?.toString() ?? '']
                     ?? _livePrices[sym['mtSymbol']?.toString() ?? ''];
                 if (lp == null) return true; // waiting for first tick — keep visible
                 final tm = (lp['tradeMode'] as num?)?.toInt() ?? 4;
                 return tm == 4; // 4 = market open
-              }).toList();
+              }
+
+              // Each pair, with a heading before the first one of every category. A single
+              // category, or a list without any, needs none.
+              final headings = _selectedCategoryId.isEmpty && sections.any((s) => s.$1 != null);
+              final rows = <Object>[
+                for (final (category, symbols) in _selectedCategoryId.isEmpty ? sections : chosen)
+                  if (symbols.where(isOpen).toList() case final open when open.isNotEmpty) ...[
+                    if (headings)
+                      _Heading(
+                        key: ValueKey('heading_${category?['id'] ?? ''}'),
+                        label: category == null ? t.tr('other') : _categoryLabel(category, langCode),
+                      ),
+                    ...open.cast<Object>(),
+                  ],
+              ];
 
               return Column(
                 children: [
@@ -182,26 +209,33 @@ class _SymbolsPageState extends State<SymbolsPage> {
                   if (categories.isNotEmpty || hasUncategorized)
                     SizedBox(
                       height: 48,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                      child: Row(
                         children: [
-                          _TabChip(
-                            label: t.tr('all'),
-                            selected: _selectedCategoryId.isEmpty,
-                            onTap: () => setState(() => _selectedCategoryId = ''),
-                          ),
-                          ...categories.map((cat) => _TabChip(
-                                label: _categoryLabel(cat as Map<String, dynamic>, langCode),
-                                selected: _selectedCategoryId == cat['id'],
-                                onTap: () => setState(() => _selectedCategoryId = cat['id']?.toString() ?? ''),
-                              )),
-                          if (hasUncategorized)
-                            _TabChip(
-                              label: t.tr('other'),
-                              selected: _selectedCategoryId == 'uncat',
-                              onTap: () => setState(() => _selectedCategoryId = 'uncat'),
+                          Expanded(
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                              children: [
+                                _TabChip(
+                                  label: t.tr('all'),
+                                  selected: _selectedCategoryId.isEmpty,
+                                  onTap: () => setState(() => _selectedCategoryId = ''),
+                                ),
+                                ...categories.map((cat) => _TabChip(
+                                      label: _categoryLabel(cat as Map<String, dynamic>, langCode),
+                                      selected: _selectedCategoryId == cat['id'],
+                                      onTap: () => setState(() => _selectedCategoryId = cat['id']?.toString() ?? ''),
+                                    )),
+                                if (hasUncategorized)
+                                  _TabChip(
+                                    label: t.tr('other'),
+                                    selected: _selectedCategoryId == 'uncat',
+                                    onTap: () => setState(() => _selectedCategoryId = 'uncat'),
+                                  ),
+                              ],
                             ),
+                          ),
+                          const CurrencySwitch(margin: EdgeInsetsDirectional.only(start: 8, end: 16)),
                         ],
                       ),
                     ),
@@ -212,17 +246,21 @@ class _SymbolsPageState extends State<SymbolsPage> {
                       onRefresh: () async {
                         context.read<SymbolsBloc>().add(LoadSymbols());
                       },
-                      child: visible.isEmpty
+                      child: rows.isEmpty
                           ? EmptyState(icon: Icons.access_time, title: t.tr('marketClosed'))
                           : ListView.builder(
                               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                              itemCount: visible.length,
+                              itemCount: rows.length,
                               itemBuilder: (context, index) {
-                                final sym = visible[index];
+                                final row = rows[index];
+                                if (row is Widget) return row;
+                                final sym = row as Map<String, dynamic>;
                                 final livePrice = _livePrices[sym['id']?.toString() ?? '']
                                     ?? _livePrices[sym['mtSymbol']?.toString() ?? ''];
                                 return _SymbolCard(
+                                  key: ValueKey('pair_${sym['id']}'),
                                   symbol: sym,
+                                  currency: _currency,
                                   livePrice: livePrice,
                                   isLoggedIn: _isLoggedIn,
                                   userRole: _userRole,
@@ -282,14 +320,35 @@ class _TabChip extends StatelessWidget {
   }
 }
 
+/// The name of a category above its pairs.
+class _Heading extends StatelessWidget {
+  const _Heading({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 8, 4, 10),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: context.colors.text),
+      ),
+    );
+  }
+}
+
 class _SymbolCard extends StatelessWidget {
   final Map<String, dynamic> symbol;
+  final CurrencyPrefs currency;
   final Map<String, dynamic>? livePrice;
   final bool isLoggedIn;
   final String userRole;
 
   const _SymbolCard({
+    super.key,
     required this.symbol,
+    required this.currency,
     this.livePrice,
     required this.isLoggedIn,
     this.userRole = 'USER',
@@ -313,6 +372,7 @@ class _SymbolCard extends StatelessWidget {
     final isSymbolOpen = tradeMode == null || tradeMode == 4;
     final isReadOnly = symbol['isReadOnly'] == true;
     final hasPrice = formulaPrice != null;
+    final dinars = (livePrice?['formulaPriceIqd'] as num?)?.toDouble();
 
     final name = symbol['displayName']?.toString() ?? symbol['name']?.toString() ?? '';
     final amountLabel = symbol['amountLabel']?.toString() ?? '';
@@ -392,7 +452,8 @@ class _SymbolCard extends StatelessWidget {
                   Expanded(
                     child: PriceTile(
                       label: t.tr('sell'),
-                      value: formatPrice(formulaPrice),
+                      value: formatPrice(currency.amount(formulaPrice, iqd: dinars)),
+                      unit: currency.shown.code,
                       color: c.sell,
                       dimmed: isReadOnly,
                     ),
@@ -401,7 +462,8 @@ class _SymbolCard extends StatelessWidget {
                   Expanded(
                     child: PriceTile(
                       label: t.tr('buy'),
-                      value: formatPrice(formulaPrice + _commission),
+                      value: formatPrice(currency.amount(formulaPrice, iqd: dinars, fee: _commission)),
+                      unit: currency.shown.code,
                       color: c.buy,
                       dimmed: isReadOnly,
                     ),
@@ -424,6 +486,7 @@ class _SymbolCard extends StatelessWidget {
                   ),
                 ],
               ),
+            ComparisonLine(symbol: symbol, live: livePrice, currency: currency),
           ],
         ),
       ),

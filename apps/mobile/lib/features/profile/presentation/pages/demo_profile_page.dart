@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/currency/currency_switch.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_widgets.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -49,10 +50,9 @@ class DemoProfilePage extends StatelessWidget {
 
             const SizedBox(height: 20),
             SectionLabel(t.tr('settings')),
-            SettingsGroup(
-              children: [
-                const _ThemeRow(),
-                const _LanguageRow(),
+            SettingsGroupWithCurrency(
+              before: const [_ThemeRow(), _LanguageRow()],
+              after: [
                 SettingsRow(
                   icon: Icons.shield_outlined,
                   title: t.tr('privacyPolicy'),

@@ -116,6 +116,9 @@ model Symbol {
   isReadOnly     Boolean  @default(false) @map("is_read_only")
   isDeleted      Boolean  @default(false) @map("is_deleted")
   categoryId     String?  @map("category_id")
+  // The price shown under this pair to compare it with: the id of another pair, or XAUUSD / XAGUSD
+  // for the market price of an ounce of gold / silver.
+  compareWith    String?  @map("compare_with")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:azin_forex/core/currency/currency_prefs.dart';
 import 'package:azin_forex/core/di/injection.dart';
 import 'package:azin_forex/core/network/api_client.dart';
 import 'package:azin_forex/core/network/websocket_client.dart';
@@ -454,7 +455,7 @@ void main() {
     }
 
     Widget goldPage(GoldPricesDatasource data, {Stream<dynamic> Function(String event)? events}) =>
-        GoldPricesPage(datasource: data, slides: NoSlides(), prefs: ProductPrefs(), events: events);
+        GoldPricesPage(datasource: data, slides: NoSlides(), prefs: ProductPrefs(), currency: CurrencyPrefs(), events: events);
 
     setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 

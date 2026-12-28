@@ -1,4 +1,5 @@
 import 'package:get_it/get_it.dart';
+import '../currency/currency_prefs.dart';
 import '../network/api_client.dart';
 import '../network/websocket_client.dart';
 import '../../features/auth/data/datasources/auth_remote_datasource.dart';
@@ -25,6 +26,8 @@ void initDependencies() {
   // Core
   sl.registerLazySingleton<ApiClient>(() => ApiClient());
   sl.registerLazySingleton<WebSocketClient>(() => WebSocketClient(renewLogin: () => sl<ApiClient>().refreshSession()));
+
+  sl.registerLazySingleton(() => CurrencyPrefs(prices: sl<WebSocketClient>().on('price:update')));
 
   // Auth
   sl.registerLazySingleton<AuthRemoteDatasource>(

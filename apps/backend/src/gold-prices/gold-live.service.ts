@@ -4,6 +4,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { MetatraderService } from '../metatrader/metatrader.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
@@ -13,6 +14,9 @@ import {
   parseFormula,
   PriceFormula,
 } from '../common/price-formula';
+
+/** The page's currency, for the products without their own. */
+export const PAGE_CURRENCY = { key: 'gold_page_currency', default: 'IQD' };
 
 /** Prices go out at most this often, however fast the market ticks. */
 const SEND_EVERY_MS = 1_000;
@@ -28,6 +32,7 @@ interface LiveItem {
   pair: MetalPair;
   text: string;
   formula: PriceFormula;
+  currency: string;
   /** Shown in the app: the item and its group are both active. */
   visible: boolean;
   /** The price in the database. */
@@ -36,7 +41,7 @@ interface LiveItem {
 
 /**
  * Works out the gold prices that follow the market (formula items) and streams them:
- * `gold:prices` { at, prices: [{ id, price }] } goes to every app with the shown items whose
+ * `gold:prices` { at, prices: [{ id, price, priceUsd, priceIqd }] } goes to every app with the shown items whose
  * quote is fresh. A price that cannot be worked out keeps its last good value.
  */
 @Injectable()
@@ -50,32 +55,46 @@ export class GoldLiveService implements OnModuleInit, OnModuleDestroy {
   private loads = 0;
   private timer: NodeJS.Timeout | null = null;
   private stopQuotes: (() => void) | null = null;
+  private stopRates: (() => void) | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly ws: WsGateway,
     private readonly mt: MetatraderService,
+    private readonly rates: ExchangeRateService,
   ) {}
 
   async onModuleInit() {
     await this.reload();
     this.stopQuotes = this.mt.onMetalQuotes(() => this.compute());
+    this.stopRates = this.rates.onChange(() => {
+      this.moved = true;
+      // The fixed prices are not streamed: the apps have to load them.
+      this.ws.broadcastToAll('gold:updated', { at: new Date().toISOString() });
+    });
     this.timer = setInterval(() => void this.flush(), SEND_EVERY_MS);
     this.timer.unref();
   }
 
   onModuleDestroy() {
     this.stopQuotes?.();
+    this.stopRates?.();
     if (this.timer) clearInterval(this.timer);
   }
 
   /** Reads the formula items again; call it after any change to groups or items. */
   async reload() {
     const load = ++this.loads;
-    const rows = await this.prisma.goldPriceItem.findMany({
-      where: { priceMode: 'FORMULA' },
-      include: { group: { select: { isActive: true } } },
-    });
+    const [rows, settings] = await Promise.all([
+      this.prisma.goldPriceItem.findMany({
+        where: { priceMode: 'FORMULA' },
+        include: { group: { select: { isActive: true } } },
+      }),
+      this.prisma.appSetting.findMany({
+        where: { key: { in: [PAGE_CURRENCY.key] } },
+      }),
+    ]);
+    const pageCurrency = settings[0]?.value || PAGE_CURRENCY.default;
     if (load !== this.loads) return; // a later change is already being read
 
     const before = new Map(this.items.map((i) => [i.id, i]));
@@ -88,6 +107,7 @@ export class GoldLiveService implements OnModuleInit, OnModuleDestroy {
           pair: row.pair as MetalPair,
           text: row.formula,
           formula: parseFormula(row.formula),
+          currency: row.currency ?? pageCurrency,
           visible: row.isActive && row.group.isActive,
           saved: Number(row.price),
         });
@@ -165,7 +185,10 @@ export class GoldLiveService implements OnModuleInit, OnModuleDestroy {
     if (this.moved || now - this.sentAt >= REPEAT_EVERY_MS) {
       const prices = this.items
         .filter((i) => i.visible && this.isLive(i.id))
-        .map((i) => ({ id: i.id, price: this.prices.get(i.id)! }));
+        .map((i) => {
+          const price = this.prices.get(i.id)!;
+          return { id: i.id, price, ...this.rates.both(price, i.currency) };
+        });
       this.moved = false;
       this.sentAt = now;
       if (prices.length > 0) {

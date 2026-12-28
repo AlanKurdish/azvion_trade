@@ -5,7 +5,7 @@ import {
   IsBoolean,
   IsOptional,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export class CreateSymbolDto {
   @IsString()
@@ -62,4 +62,10 @@ export class CreateSymbolDto {
   @IsString()
   @IsOptional()
   categoryId?: string | null;
+
+  /** The price shown under it: another pair's id, or XAUUSD / XAGUSD. Null or empty: none. */
+  @Transform(({ value }: { value: unknown }) => value || null)
+  @IsString()
+  @IsOptional()
+  compareWith?: string | null;
 }

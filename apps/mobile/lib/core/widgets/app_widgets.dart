@@ -143,12 +143,16 @@ class PriceTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    this.unit,
     this.large = false,
     this.dimmed = false,
   });
 
   final String label;
   final String value;
+
+  /// What the price is in, opposite the label.
+  final String? unit;
   final Color color;
   final bool large;
   final bool dimmed;
@@ -165,9 +169,22 @@ class PriceTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(fontSize: large ? 12 : 11, fontWeight: FontWeight.w600, letterSpacing: 0.6, color: tint),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: large ? 12 : 11, fontWeight: FontWeight.w600, letterSpacing: 0.6, color: tint),
+                ),
+              ),
+              if (unit != null)
+                Text(
+                  unit!,
+                  style: TextStyle(fontSize: large ? 11.5 : 10.5, fontWeight: FontWeight.w600, color: tint.withValues(alpha: 0.75)),
+                ),
+            ],
           ),
           const SizedBox(height: 2),
           FittedBox(

@@ -262,7 +262,19 @@
     "legacyFallback": "Legacy fallback {{label}}",
     "emptyFormula": "Without a formula, customers get the market's ask price as it is.",
     "followsHelp": "Gold and Silver fill in the broker's symbol for you.",
-    "saveFailed": "Could not save the symbol"
+    "saveFailed": "Could not save the symbol",
+    "compareLabel": "Show another price under it",
+    "compareNone": "— Nothing —",
+    "compareHelp": "Customers see this price in the same card, to compare. It does not have to be tradable.",
+    "compareMarket": "Market price",
+    "compareOunce": {
+      "XAUUSD": "Gold, 1 ounce",
+      "XAGUSD": "Silver, 1 ounce"
+    },
+    "comparePairs": "Your pairs",
+    "compareWith": "Under it: {{name}}",
+    "manageCategories": "Add or edit categories",
+    "categorySaveFailed": "Could not change the category"
   },
 
   "categories": {
@@ -311,6 +323,17 @@
     "loadFailed": "Could not load the app settings",
     "saveFailed": "Could not save the app settings",
     "oldBuildsNote": "App builds 1.0.2 and older don't read these settings. They only follow the Demo mode switch below."
+  },
+
+  "exchangeRate": {
+    "title": "Dollar price today",
+    "help": "How many Iraqi dinars is 1 dollar? Every price in dinars uses this number. It reaches the app as soon as you save.",
+    "saved": "Saved. The app already uses it.",
+    "invalid": "Write the dinars for 1 dollar, from {{min}} to {{max}}.",
+    "changedAt": "Last changed: {{date}}",
+    "isDefault": "Not changed yet: this is the starting price.",
+    "loadFailed": "Could not load the dollar price",
+    "saveFailed": "Could not save the dollar price"
   },
 
   "settings": {

@@ -10,6 +10,7 @@ import { MetatraderService } from '../metatrader/metatrader.service';
 import { CreateItemDto, UpdateItemDto } from './dto/gold-prices.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
+import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 
 // An ES module, which Jest cannot load; the MetaTrader service imports it.
 jest.mock('uuid', () => ({ v4: () => 'uuid' }));
@@ -171,7 +172,13 @@ describe('GoldPricesService pictures', () => {
     const ws = { broadcastToAll: jest.fn() } as unknown as WsGateway;
     const db = prisma as unknown as PrismaService;
     const mt = new FakeMetals() as unknown as MetatraderService;
-    service = new GoldPricesService(db, ws, new GoldLiveService(db, ws, mt));
+    const rates = new ExchangeRateService(db);
+    service = new GoldPricesService(
+      db,
+      ws,
+      new GoldLiveService(db, ws, mt, rates),
+      rates,
+    );
   });
 
   afterEach(() => {
@@ -267,6 +274,7 @@ describe('Gold prices that follow the market', () => {
   let prisma: FakePrisma;
   let mt: FakeMetals;
   let send: jest.Mock;
+  let rates: ExchangeRateService;
   let live: GoldLiveService;
   let service: GoldPricesService;
 
@@ -292,8 +300,14 @@ describe('Gold prices that follow the market', () => {
     send = jest.fn();
     const ws = { broadcastToAll: send } as unknown as WsGateway;
     const db = prisma as unknown as PrismaService;
-    live = new GoldLiveService(db, ws, mt as unknown as MetatraderService);
-    service = new GoldPricesService(db, ws, live);
+    rates = new ExchangeRateService(db);
+    live = new GoldLiveService(
+      db,
+      ws,
+      mt as unknown as MetatraderService,
+      rates,
+    );
+    service = new GoldPricesService(db, ws, live, rates);
     await live.onModuleInit();
   });
 
@@ -337,11 +351,50 @@ describe('Gold prices that follow the market', () => {
     expect(sent('gold:prices')).toEqual([]);
     await jest.advanceTimersByTimeAsync(1000);
     expect(sent('gold:prices').map((e) => e.prices)).toEqual([
-      [{ id: 'live', price: 4002.56 }],
+      [{ id: 'live', price: 4002.56, priceUsd: 2.48, priceIqd: 4002.56 }],
     ]);
     await jest.advanceTimersByTimeAsync(3000); // nothing moved
     expect(sent('gold:prices')).toHaveLength(1);
     expect(sent('gold:updated')).toEqual([]); // a tick must not make every app reload
+  });
+
+  it('gives every price in dollars and in dinars, whichever it was set in', async () => {
+    prisma.settings = [{ key: 'gold_page_currency', value: 'IQD' }];
+    ring().currency = null; // that of the page
+    prisma.items.push(
+      follow('usd', 'ask', { currency: 'USD' }),
+      follow('iqd', 'ask*1615', { currency: 'IQD' }),
+      item('own', 'rings'),
+    );
+    ring().price = 161500;
+    prisma.items[3].currency = 'coins'; // the page's currency can be any text
+    await live.reload();
+    mt.tick('XAUUSD', 3999, 4000);
+    await jest.advanceTimersByTimeAsync(1000);
+    const both = { priceUsd: 4000, priceIqd: 6460000 };
+    expect(sent('gold:prices')[0].prices).toEqual([
+      { id: 'usd', price: 4000, ...both },
+      { id: 'iqd', price: 6460000, ...both },
+    ]);
+    expect(await shown()).toMatchObject([
+      { id: 'ring', priceUsd: 100, priceIqd: 161500 },
+      { id: 'usd', ...both },
+      { id: 'iqd', ...both },
+      { id: 'own', priceUsd: null, priceIqd: null },
+    ]);
+    expect((await service.publicView()).usdToIqd).toBe(1615);
+  });
+
+  it('tells the apps at once when the dollar has a new price', async () => {
+    prisma.items.push(follow('usd', 'ask', { currency: 'USD' }));
+    await live.reload();
+    mt.tick('XAUUSD', 3999, 4000);
+    await jest.advanceTimersByTimeAsync(1000);
+    send.mockClear();
+    await rates.update(1600);
+    expect(sent('gold:updated')).toHaveLength(1); // the fixed prices are loaded again
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(sent('gold:prices')[0].prices[0].priceIqd).toBe(6400000);
   });
 
   it('repeats unchanged prices so apps know they are live, and stops when MetaTrader does', async () => {

@@ -9,6 +9,7 @@
 /** The metals a price can follow. The broker may add a suffix, e.g. XAUUSD.ecn. */
 export const METAL_PAIRS = ['XAUUSD', 'XAGUSD'] as const;
 export type MetalPair = (typeof METAL_PAIRS)[number];
+export const isMetalPair = (v: unknown): v is MetalPair => METAL_PAIRS.includes(v as MetalPair);
 
 export const FORMULA_MAX_LENGTH = 500;
 /** The most a price can be; the same limit as a typed price. */

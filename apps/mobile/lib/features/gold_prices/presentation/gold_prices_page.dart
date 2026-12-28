@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/constants/api_constants.dart';
+import '../../../core/currency/currency_prefs.dart';
+import '../../../core/currency/currency_switch.dart';
 import '../../../core/di/injection.dart';
 import '../../../core/network/api_errors.dart';
 import '../../../core/network/websocket_client.dart';
@@ -47,11 +49,12 @@ typedef _Product = (GoldPriceGroup, GoldPriceItem);
 
 /// The landing page: the slideshow on top, then every product with its price in a grid.
 class GoldPricesPage extends StatefulWidget {
-  const GoldPricesPage({super.key, this.datasource, this.slides, this.prefs, this.events});
+  const GoldPricesPage({super.key, this.datasource, this.slides, this.prefs, this.currency, this.events});
 
   final GoldPricesDatasource? datasource;
   final SlidesDatasource? slides;
   final ProductPrefs? prefs;
+  final CurrencyPrefs? currency;
 
   /// The server's events by name; the app's own connection when left out.
   final Stream<dynamic> Function(String event)? events;
@@ -64,7 +67,8 @@ class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObse
   late final GoldPricesDatasource _data = widget.datasource ?? sl<GoldPricesDatasource>();
   late final SlidesDatasource _slidesData = widget.slides ?? sl<SlidesDatasource>();
   late final ProductPrefs _prefs = widget.prefs ?? sl<ProductPrefs>();
-  final _board = GoldPriceBoard();
+  late final CurrencyPrefs _currency = widget.currency ?? sl<CurrencyPrefs>();
+  late final _board = GoldPriceBoard(currency: _currency);
   final _subs = <StreamSubscription<dynamic>>[];
   GoldPricesData? _page;
   Object? _error;
@@ -124,6 +128,7 @@ class _GoldPricesPageState extends State<GoldPricesPage> with WidgetsBindingObse
       final page = await _data.load();
       if (!mounted) return;
       _board.load(page);
+      _currency.heard(page.usdToIqd);
       setState(() {
         _page = page;
         _error = null;
@@ -411,9 +416,13 @@ class _GridHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  t.tr('products'),
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c.text, height: 1.25),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    t.tr('products'),
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c.text, height: 1.25),
+                  ),
                 ),
                 const SizedBox(height: 3),
                 ListenableBuilder(
@@ -453,6 +462,11 @@ class _GridHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
+          CurrencySwitch(
+            prefs: board.currency,
+            marked: () => board.shown,
+            margin: const EdgeInsetsDirectional.only(end: 8),
+          ),
           _ColumnsSwitch(prefs: prefs),
         ],
       ),
@@ -887,7 +901,7 @@ class _Price extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: currencyColor ?? c.muted,
         );
-        final price = formatPrice(board.priceOf(item));
+        final (price, unit) = board.priceOf(item);
         final line = FittedBox(
           fit: BoxFit.scaleDown,
           alignment: AlignmentDirectional.centerStart,
@@ -905,9 +919,9 @@ class _Price extends StatelessWidget {
               ],
               Text.rich(
                 TextSpan(
-                  text: price,
+                  text: formatPrice(price),
                   style: figure,
-                  children: [if (!currencyBelow) TextSpan(text: ' ${board.currencyOf(item)}', style: currency)],
+                  children: [if (!currencyBelow) TextSpan(text: ' $unit', style: currency)],
                 ),
                 maxLines: 1,
                 textDirection: TextDirection.ltr,
@@ -922,7 +936,7 @@ class _Price extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             line,
-            Text(board.currencyOf(item), maxLines: 1, textDirection: TextDirection.ltr, style: currency),
+            Text(unit, maxLines: 1, textDirection: TextDirection.ltr, style: currency),
           ],
         );
       },

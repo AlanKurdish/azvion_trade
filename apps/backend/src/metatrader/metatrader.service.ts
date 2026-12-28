@@ -9,7 +9,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
 import { v4 as uuidv4 } from 'uuid';
 import WebSocket from 'ws';
-import { METAL_PAIRS, MetalPair } from '../common/price-formula';
+import { isMetalPair, METAL_PAIRS, MetalPair } from '../common/price-formula';
+import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 
 export interface MtTradeResult {
   orderId: string;
@@ -35,6 +36,20 @@ export interface MetalQuote {
   at: number;
 }
 
+/** What the price of a pair is worked out from. */
+interface PairPrice {
+  mtSymbol: string;
+  /** Null: the ask as it is. */
+  formula: string | null;
+}
+
+/** A pair whose price is streamed to customers. */
+interface StreamedPair extends PairPrice {
+  id: string;
+  /** Whose price is shown under it: another pair's id, or gold or silver. */
+  compareWith: string | null;
+}
+
 @Injectable()
 export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MetatraderService.name);
@@ -50,8 +65,13 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   private static readonly PRICE_WATCHDOG_INTERVAL_MS = 15_000;
   private static readonly PRICE_RECONNECT_DELAY_MS = 5_000;
 
-  // Formula cache: mtSymbol -> Array<{ symbolId, formula }>
-  private formulaCache: Map<string, Array<{ symbolId: string; formula: string }>> = new Map();
+  /** The tradable pairs by their MT5 symbol; many custom pairs can follow one symbol. */
+  private streamedPairs = new Map<string, StreamedPair[]>();
+  /** The pairs that others are compared with, by id. They need not be tradable themselves. */
+  private comparedPairs = new Map<string, PairPrice>();
+  /** MT5 symbols of compared pairs only: not sent to users on their own. */
+  private comparedOnly = new Set<string>();
+  private lastQuotes = new Map<string, { bid: number; ask: number }>();
 
   // Gold and silver, which always stream because gold prices can follow them.
   private metalSymbols = new Map<MetalPair, string>(); // pair -> the broker's name
@@ -64,6 +84,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     private configService: ConfigService,
     private prisma: PrismaService,
     private wsGateway: WsGateway,
+    private rates: ExchangeRateService,
   ) {
     this.bridgeUrl = this.configService.get<string>(
       'MT5_BRIDGE_URL',
@@ -284,24 +305,58 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** The tradable pairs, and the ones they are compared with. */
+  private async loadPairs() {
+    const pairs = await this.prisma.symbol.findMany({
+      where: { isTradable: true, isDeleted: false },
+      select: { id: true, mtSymbol: true, formula: true, compareWith: true },
+    });
+    const ids = pairs
+      .map((p) => p.compareWith)
+      .filter((c): c is string => !!c && !isMetalPair(c));
+    const compared = ids.length
+      ? await this.prisma.symbol.findMany({
+          where: { id: { in: ids }, isDeleted: false },
+          select: { id: true, mtSymbol: true, formula: true },
+        })
+      : [];
+    return { pairs, compared };
+  }
+
   /**
-   * Refresh the formula cache from the database.
+   * Reads again how the streamed prices are worked out.
    * Called on startup and whenever symbols are created/updated.
    */
   async refreshFormulaCache() {
-    const symbols = await this.prisma.symbol.findMany({
-      where: { isTradable: true, isDeleted: false, formula: { not: null } },
-      select: { id: true, mtSymbol: true, formula: true },
-    });
-
-    this.formulaCache.clear();
-    for (const s of symbols) {
-      if (!s.formula) continue;
-      const list = this.formulaCache.get(s.mtSymbol) || [];
-      list.push({ symbolId: s.id, formula: s.formula });
-      this.formulaCache.set(s.mtSymbol, list);
+    const { pairs, compared } = await this.loadPairs();
+    this.streamedPairs = new Map();
+    for (const pair of pairs) {
+      const list = this.streamedPairs.get(pair.mtSymbol) ?? [];
+      list.push(pair);
+      this.streamedPairs.set(pair.mtSymbol, list);
     }
-    this.logger.log(`Formula cache refreshed: ${symbols.length} formulas loaded`);
+    this.comparedPairs = new Map(compared.map((p) => [p.id, p]));
+    this.logger.log(`Pairs refreshed: ${pairs.length} streamed, ${compared.length} compared with`);
+  }
+
+  /** The price of a pair at a quote of its MT5 symbol; null when its formula gives none. */
+  private pairPrice(pair: PairPrice, quote: { bid: number; ask: number }): number | null {
+    return pair.formula ? this.evaluateFormula(pair.formula, quote.bid, quote.ask) : quote.ask;
+  }
+
+  /** The price shown under a pair, at the last quote; undefined while there is none. */
+  private comparePrice(compareWith: string | null): { price: number; priceIqd: number } | undefined {
+    if (!compareWith) return undefined;
+    let price: number | null | undefined;
+    if (isMetalPair(compareWith)) {
+      price = this.metalQuote(compareWith)?.ask;
+    } else {
+      const pair = this.comparedPairs.get(compareWith);
+      const quote = pair && this.lastQuotes.get(pair.mtSymbol);
+      price = quote && this.pairPrice(pair, quote);
+    }
+    if (price === undefined || price === null) return undefined;
+    return { price, priceIqd: this.rates.toIqd(price) };
   }
 
   /**
@@ -343,12 +398,11 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const symbols = await this.prisma.symbol.findMany({
-      where: { isTradable: true, isDeleted: false },
-      select: { mtSymbol: true },
-    });
-
-    const symbolNames = [...new Set(symbols.map((s) => s.mtSymbol))];
+    const { pairs, compared } = await this.loadPairs();
+    const symbolNames = [...new Set(pairs.map((s) => s.mtSymbol))];
+    this.comparedOnly = new Set(
+      compared.map((s) => s.mtSymbol).filter((name) => !symbolNames.includes(name)),
+    );
     // Not awaited: it may ask the bridge, and the tradable prices must not wait for that.
     void this.subscribeToMetals(symbolNames);
     if (symbolNames.length === 0) {
@@ -357,11 +411,10 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
-    this.priceWs.send(
-      JSON.stringify({ action: 'subscribe', symbols: symbolNames }),
-    );
+    const names = [...symbolNames, ...this.comparedOnly];
+    this.priceWs.send(JSON.stringify({ action: 'subscribe', symbols: names }));
     this.expectPrices = true;
-    this.logger.log(`Subscribed to prices: ${symbolNames.join(', ')}`);
+    this.logger.log(`Subscribed to prices: ${names.join(', ')}`);
   }
 
   /**
@@ -500,38 +553,37 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
       trade_mode?: number;
     }>,
   ) {
-    // Build user price data with formula results
+    // All of them first: a pair can be compared with one of another symbol.
+    for (const { symbol, bid, ask } of prices) {
+      // The bridge sends 0 for a symbol that has no quote yet.
+      if (bid > 0 && ask > 0) this.lastQuotes.set(symbol, { bid, ask });
+    }
+
+    // `formulaPrice` is in dollars, as apps that do not know dinars yet expect.
     const userPrices: any[] = [];
-
     for (const price of prices) {
-      if (this.quoteOnly.has(price.symbol)) continue;
-      const tradeMode = price.trade_mode ?? 4;
-      const formulas = this.formulaCache.get(price.symbol);
-
-      if (formulas && formulas.length > 0) {
-        // Symbol has formula(s) — compute and send formulaPrice per symbol ID
-        for (const f of formulas) {
-          const formulaPrice = this.evaluateFormula(f.formula, price.bid, price.ask);
-          const priceData = {
-            symbol: price.symbol,
-            symbolId: f.symbolId,
-            formulaPrice: formulaPrice,
-            timestamp: price.time,
-            tradeMode,
-          };
-          this.wsGateway.emitPriceUpdate(price.symbol, priceData);
-          userPrices.push(priceData);
-        }
-      } else {
-        // No formula — send formulaPrice as ask price (always send formulaPrice)
+      if (this.quoteOnly.has(price.symbol) || this.comparedOnly.has(price.symbol)) continue;
+      const send = (formulaPrice: number | null, more: object) => {
         const priceData = {
           symbol: price.symbol,
-          formulaPrice: price.ask,
+          formulaPrice,
+          formulaPriceIqd: formulaPrice === null ? null : this.rates.toIqd(formulaPrice),
+          usdToIqd: this.rates.usdToIqd,
           timestamp: price.time,
-          tradeMode,
+          tradeMode: price.trade_mode ?? 4,
+          ...more,
         };
         this.wsGateway.emitPriceUpdate(price.symbol, priceData);
         userPrices.push(priceData);
+      };
+      const pairs = this.streamedPairs.get(price.symbol);
+      // Still subscribed, although none of its pairs is tradable any more: open trades follow it.
+      if (!pairs) send(price.ask, {});
+      for (const pair of pairs ?? []) {
+        send(this.pairPrice(pair, price), {
+          symbolId: pair.id,
+          compare: this.comparePrice(pair.compareWith),
+        });
       }
     }
 

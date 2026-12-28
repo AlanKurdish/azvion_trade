@@ -15,7 +15,8 @@ import 'support/fakes.dart';
 /// 12:30:15 on this computer's clock, the way the server sends it.
 final _openedAt = DateTime(2026, 12, 20, 12, 30, 15).toUtc().toIso8601String();
 
-/// A gram of gold: a custom pair, priced by a formula from the ounce (XAUUSD).
+/// A gram of gold: a custom pair, priced by a formula from the ounce (XAUUSD). It was streamed at
+/// 151.30 when it was bought; the server stores that price with the fee of 25 added.
 Map<String, dynamic> _gram(Map<String, dynamic> more) => {
       'id': 't1',
       'symbolId': 'gram',
@@ -105,35 +106,37 @@ void main() {
   }
 
   group('open orders, as in MetaTrader:', () {
-    testWidgets('symbol, side, volume, open price, price now, open time and profit', (tester) async {
+    testWidgets('symbol, side, the streamed price it was opened at, price now, open time and profit', (tester) async {
       await pump(tester);
-      expect(inRow('Gold / g, buy 0.07'), findsOneWidget);
-      expect(inRow('176.30 → —'), findsOneWidget);
+      expect(inRow('Gold / g, buy'), findsOneWidget);
+      expect(inRow('151.30 → —'), findsOneWidget);
       expect(inRow('2026.12.20 12:30:15'), findsOneWidget);
       // The fee is all there is to it before the first live figure.
       expect(inRow('-25.00'), findsOneWidget);
 
       await price(tester, {'symbolId': 'gram', 'formulaPrice': 151.45});
       await profit(tester, -24.6);
-      expect(inRow('176.30 → 151.45'), findsOneWidget);
+      expect(inRow('151.30 → 151.45'), findsOneWidget);
       expect(inRow('-24.60'), findsOneWidget);
       expect(find.text('-24.60 USD'), findsOneWidget);
       expect(find.textContaining(r'$'), findsNothing);
       // The ounce, which the pair is hedged with, is not the customer's price.
       expect(find.textContaining('4717'), findsNothing);
       expect(find.textContaining('4,717'), findsNothing);
+      // Nor is the open price the one with the fee on it.
+      expect(find.textContaining('176.30'), findsNothing);
     });
 
-    testWidgets('a sale, a gain and a volume of three decimals', (tester) async {
+    testWidgets('a sale and a gain', (tester) async {
       server.open = [
-        _gram({'type': 'SELL', 'lotSize': '0.0050'}),
-        _gram({'id': 't2', 'lotSize': '1.0000'}),
+        _gram({'type': 'SELL'}),
+        _gram({'id': 't2'}),
       ];
       await pump(tester);
       await profit(tester, 1234.5);
       await profit(tester, 0, id: 't2');
-      expect(find.text('Gold / g, sell 0.005'), findsOneWidget);
-      expect(find.text('Gold / g, buy 1.00'), findsOneWidget);
+      expect(find.text('Gold / g, sell'), findsOneWidget);
+      expect(find.text('Gold / g, buy'), findsOneWidget);
       expect(inRow('1,234.50'), findsOneWidget);
       expect(find.text('0.00'), findsOneWidget);
       expect(find.text('1,234.50 USD'), findsOneWidget);
@@ -142,23 +145,23 @@ void main() {
     testWidgets('never the price of another pair on the same metal', (tester) async {
       await pump(tester);
       await price(tester, {'symbolId': 'kilo', 'formulaPrice': 151446});
-      expect(inRow('176.30 → —'), findsOneWidget);
+      expect(inRow('151.30 → —'), findsOneWidget);
 
       // A pair without a formula is sent without an id.
       await price(tester, {'formulaPrice': 4710.5});
-      expect(inRow('176.30 → 4,710.50'), findsOneWidget);
+      expect(inRow('151.30 → 4,710.50'), findsOneWidget);
     });
 
-    testWidgets('nothing of an account the app does not have', (tester) async {
+    testWidgets('no lot size, no fee, and nothing of an account the app does not have', (tester) async {
       await pump(tester);
       await profit(tester, -24.6, swap: -1.5);
       await tester.tap(row);
       await tester.pumpAndSettle();
-      for (final word in ['balance', 'equity', 'margin', 'level', 'swap', 'ticket', 'paid']) {
+      for (final word in ['lot', 'volume', 'commission', 'fee', 'balance', 'equity', 'margin', 'level', 'swap', 'ticket', 'paid']) {
         expect(find.textContaining(RegExp(word, caseSensitive: false)), findsNothing, reason: word);
       }
-      for (final value in ['100.00', '201.30', '276.70', '-1.50', '99101']) {
-        expect(find.text(value), findsNothing, reason: value);
+      for (final value in ['0.07', '25.00', '100.00', '201.30', '276.70', '-1.50', '99101']) {
+        expect(find.textContaining(value), findsNothing, reason: value);
       }
     });
 
@@ -167,18 +170,15 @@ void main() {
       await pump(tester);
       expect(find.text('No open positions'), findsOneWidget);
       expect(find.textContaining('USD'), findsNothing);
-      expect(find.text('Tap a trade to see its details or close it'), findsNothing);
+      expect(find.text('Tap a trade to close it'), findsNothing);
     });
 
-    testWidgets('a tap shows the details and the button that closes it', (tester) async {
+    testWidgets('a tap shows the button that closes it', (tester) async {
       await pump(tester);
       await profit(tester, -24.6);
       expect(find.text('Close Position'), findsNothing);
       await tester.tap(row);
       await tester.pumpAndSettle();
-      expect(inRow('Commission'), findsOneWidget);
-      expect(inRow('25.00'), findsOneWidget);
-
       await tester.tap(find.text('Close Position'));
       await tester.pumpAndSettle();
       expect(server.closeCalls, isEmpty);
@@ -187,12 +187,12 @@ void main() {
       expect(server.closeCalls, ['t1']);
     });
 
-    testWidgets('a second tap hides the details', (tester) async {
+    testWidgets('a second tap hides the button', (tester) async {
       await pump(tester);
       await tester.tap(row);
       await tester.pumpAndSettle();
       expect(find.text('Close Position'), findsOneWidget);
-      await tester.tap(inRow('Gold / g, buy 0.07'));
+      await tester.tap(inRow('Gold / g, buy'));
       await tester.pumpAndSettle();
       expect(find.text('Close Position'), findsNothing);
     });
@@ -220,7 +220,7 @@ void main() {
       socket.send('price:update', <String, dynamic>{'symbol': 'XAUUSD', 'symbolId': 'gram', 'formulaPrice': 150});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(inRow('176.30 → 150.00'), findsOneWidget);
+      expect(inRow('151.30 → 150.00'), findsOneWidget);
       expect(spinner, findsOneWidget);
       await tester.longPress(row);
       await tester.pump(const Duration(milliseconds: 400));
@@ -230,7 +230,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(spinner, findsNothing);
       // The price that came meanwhile is not lost.
-      expect(inRow('176.30 → 150.00'), findsOneWidget);
+      expect(inRow('151.30 → 150.00'), findsOneWidget);
       expect(server.closeCalls, ['t1']);
     });
 
@@ -255,9 +255,9 @@ void main() {
 
         final t = AppLocalizations(Locale(code));
         // Read from left to right in every language: first the open price, then the price now.
-        final prices = tester.widget<Text>(find.text('1,250,000.00 → 1,251,000.00'));
+        final prices = tester.widget<Text>(find.text('1,249,975.00 → 1,251,000.00'));
         expect(prices.textDirection, TextDirection.ltr);
-        await tester.tap(find.textContaining('$name, ${t.tr('buy').toLowerCase()} 0.07'));
+        await tester.tap(find.textContaining('$name, ${t.tr('buy').toLowerCase()}'));
         await tester.pumpAndSettle();
         expect(find.text(t.tr('closePosition')), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -266,7 +266,7 @@ void main() {
     }
   });
 
-  testWidgets('the history shows the price a trade was bought and closed at', (tester) async {
+  testWidgets('the history shows the streamed price a trade was bought and closed at', (tester) async {
     server.closed = [
       _gram({
         'status': 'CLOSED',
@@ -280,7 +280,8 @@ void main() {
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
     expect(find.text('Bought at'), findsOneWidget);
-    expect(find.text(r'$176.30'), findsOneWidget);
+    expect(find.text(r'$151.30'), findsOneWidget);
+    expect(find.text(r'$176.30'), findsNothing);
     expect(find.text('Closed at'), findsOneWidget);
     expect(find.text(r'$151.70'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -336,6 +337,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('4717'), findsNothing);
     expect(find.text('—'), findsOneWidget);
+  });
+
+  test('the price a trade was opened at is the paid one without the fee', () {
+    // A real trade: half a kilo more than a kilo of silver, streamed at 2130.68.
+    expect(openedPriceOf({'customerPrice': '2138.43', 'commission': '7.75'}), closeTo(2130.68, 0.001));
+    expect(openedPriceOf({'customerPrice': '3956.66', 'commission': '0'}), 3956.66);
+    expect(openedPriceOf({'customerPrice': '3956.66'}), 3956.66);
+    // Not known: never a negative price.
+    expect(openedPriceOf({'customerPrice': null, 'commission': '7.75'}), 0);
+    expect(openedPriceOf({'commission': '7.75'}), 0);
   });
 
   final closedGram = _gram({

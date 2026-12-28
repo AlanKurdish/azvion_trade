@@ -14,6 +14,14 @@ double _number(dynamic value) => double.tryParse(value?.toString() ?? '') ?? 0;
 /// The fee of a trade, worked out for the customer's role when it was opened.
 double feeOf(dynamic trade) => _number(trade['commission']);
 
+/// The price a trade was opened at, as it was streamed for its pair at that moment; 0 when it is
+/// not known. The server stores what the customer paid (customerPrice), which has the fee on top.
+/// Its openPrice is the MT5 one, of the ounce a custom pair is worked out from.
+double openedPriceOf(dynamic trade) {
+  final paid = _number(trade['customerPrice']);
+  return paid > 0 ? paid - feeOf(trade) : 0;
+}
+
 /// What closing a trade now would add to the account: its profit in MT5 less the fee. Until the
 /// first live figure that is just the fee, so a trade starts in minus.
 double netProfitOf(dynamic trade, Map<String, dynamic>? live) {
@@ -21,10 +29,6 @@ double netProfitOf(dynamic trade, Map<String, dynamic>? live) {
   if (net != null) return net;
   return ((live?['mtProfit'] as num?)?.toDouble() ?? 0) - feeOf(trade);
 }
-
-/// "0.07", and "0.005" where two decimals are not enough.
-String _volume(dynamic lots) =>
-    _number(lots).toStringAsFixed(4).replaceFirstMapped(RegExp(r'(\.\d\d)(\d*?)0*$'), (m) => '${m[1]}${m[2]}');
 
 /// "2026.12.20 12:30:15" on this phone's clock.
 String _time(dynamic value) {
@@ -76,10 +80,12 @@ class FloatingProfit extends StatelessWidget {
   }
 }
 
-/// The open trades the way MetaTrader lists them, a line for each. A tap shows a trade's fee and
-/// the button that closes it; holding the line closes it too.
+/// The open trades the way MetaTrader lists them, a line for each. A tap shows the button that
+/// closes a trade; holding the line closes it too.
 ///
-/// The app has no margin account, so none of MetaTrader's account figures belong here.
+/// No lot size and no fee here: the owner does not want customers to see them on open trades. The
+/// fee is still part of the profit. The app has no margin account, so none of MetaTrader's account
+/// figures belong here either.
 class OpenOrders extends StatefulWidget {
   const OpenOrders({super.key, required this.state});
 
@@ -154,8 +160,7 @@ class _OrderRow extends StatelessWidget {
     // known by its MT5 name.
     final price = state.livePrices[trade['symbolId']?.toString()] ?? state.livePrices[trade['symbol']?['mtSymbol']?.toString()];
     final now = (price?['formulaPrice'] as num?)?.toDouble();
-    // customerPrice is what the customer paid, on the pair's own scale. openPrice is the MT5 one.
-    final opened = _number(trade['customerPrice']);
+    final opened = openedPriceOf(trade);
     final isClosing = state.closingTradeId == _id;
     final small = TextStyle(fontSize: 14, height: 1.35, color: c.muted, fontFeatures: _tabular);
 
@@ -182,7 +187,7 @@ class _OrderRow extends StatelessWidget {
                               text: '$_name, ',
                               children: [
                                 TextSpan(
-                                  text: '${t.tr(isBuy ? 'buy' : 'sell').toLowerCase()} ${_volume(trade['lotSize'])}',
+                                  text: t.tr(isBuy ? 'buy' : 'sell').toLowerCase(),
                                   style: TextStyle(color: isBuy ? _blue(context) : c.sell),
                                 ),
                               ],
@@ -226,21 +231,9 @@ class _OrderRow extends StatelessWidget {
   Widget _details(BuildContext context, bool isClosing) {
     final t = AppLocalizations.of(context);
     final c = context.colors;
-    final style = TextStyle(fontSize: 13, color: c.muted, fontFeatures: _tabular);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 4),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(
-            children: [
-              Expanded(child: Text(t.tr('commission'), style: style)),
-              const SizedBox(width: 12),
-              Text(formatPrice(feeOf(trade)), textDirection: TextDirection.ltr, style: style.copyWith(color: c.text)),
-            ],
-          ),
-        ),
         const SizedBox(height: 12),
         OutlinedButton(
           onPressed: isClosing ? null : () => _confirmClose(context),

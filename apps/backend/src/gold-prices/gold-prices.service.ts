@@ -15,7 +15,8 @@ import {
   saveImage,
 } from '../common/storage';
 import { MetalPair, parseFormula, PriceFormula } from '../common/price-formula';
-import { GoldLiveService } from './gold-live.service';
+import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
+import { GoldLiveService, PAGE_CURRENCY } from './gold-live.service';
 import {
   CreateGroupDto,
   CreateItemDto,
@@ -28,9 +29,9 @@ import {
 
 const KEYS = {
   image: 'gold_page_image',
-  currency: 'gold_page_currency',
+  currency: PAGE_CURRENCY.key,
 } as const;
-const DEFAULT_CURRENCY = 'IQD';
+const DEFAULT_CURRENCY = PAGE_CURRENCY.default;
 
 type GroupWithItems = GoldPriceGroup & { items: GoldPriceItem[] };
 type Pricing = Pick<UpdateItemDto, 'priceMode' | 'price' | 'pair' | 'formula'>;
@@ -44,6 +45,7 @@ export class GoldPricesService {
     private readonly prisma: PrismaService,
     private readonly ws: WsGateway,
     private readonly live: GoldLiveService,
+    private readonly rates: ExchangeRateService,
   ) {}
 
   /**
@@ -75,6 +77,7 @@ export class GoldPricesService {
     const liveAt = this.live.liveAt();
     return {
       ...page,
+      usdToIqd: this.rates.usdToIqd,
       updatedAt:
         liveAt && (!changedAt || liveAt > changedAt) ? liveAt : changedAt,
       groups: shown.map((g) =>
@@ -386,13 +389,16 @@ export class GoldPricesService {
   }
 
   private publicItem(i: GoldPriceItem, pageCurrency: string) {
+    const price = this.priceOf(i);
+    const currency = i.currency ?? pageCurrency;
     return {
       id: i.id,
       nameEn: i.nameEn,
       nameAr: i.nameAr,
       nameCkb: i.nameCkb,
-      price: this.priceOf(i),
-      currency: i.currency ?? pageCurrency,
+      price,
+      currency,
+      ...this.rates.both(price, currency),
       noteEn: i.noteEn,
       noteAr: i.noteAr,
       noteCkb: i.noteCkb,

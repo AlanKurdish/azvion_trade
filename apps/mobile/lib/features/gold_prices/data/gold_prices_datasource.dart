@@ -52,6 +52,8 @@ class GoldPriceItem {
     required this.name,
     required this.price,
     required this.currency,
+    this.priceUsd,
+    this.priceIqd,
     this.note = const ProductNote(),
     this.isLive = false,
     this.imageUrl,
@@ -63,6 +65,10 @@ class GoldPriceItem {
 
   /// What the price is in: the item's own currency (USD or IQD), or the page's when it has none.
   final String currency;
+
+  /// The price in dollars and in dinars; null from an older server, or when [currency] is neither.
+  final double? priceUsd;
+  final double? priceIqd;
 
   /// Shown under the price, e.g. that it follows the gold price.
   final ProductNote note;
@@ -79,6 +85,8 @@ class GoldPriceItem {
         name: LocalizedName.fromJson(j),
         price: _num(j['price']),
         currency: _text(j['currency']) ?? pageCurrency,
+        priceUsd: (j['priceUsd'] as num?)?.toDouble(),
+        priceIqd: (j['priceIqd'] as num?)?.toDouble(),
         note: ProductNote.fromJson(j),
         isLive: j['isLive'] == true,
         imageUrl: _text(j['imageUrl']),
@@ -105,15 +113,19 @@ class GoldPriceGroup {
 }
 
 class GoldPricesData {
-  GoldPricesData({required this.imageUrl, required this.updatedAt, required this.groups});
+  GoldPricesData({required this.imageUrl, required this.updatedAt, required this.groups, this.usdToIqd});
   final String? imageUrl;
   final DateTime? updatedAt;
   final List<GoldPriceGroup> groups;
+
+  /// The dinars for 1 dollar; null from an older server.
+  final num? usdToIqd;
 
   factory GoldPricesData.fromJson(Map<String, dynamic> j) {
     final currency = _text(j['currency']) ?? 'IQD';
     return GoldPricesData(
       imageUrl: _text(j['imageUrl']),
+      usdToIqd: j['usdToIqd'] as num?,
       updatedAt: j['updatedAt'] == null ? null : DateTime.tryParse('${j['updatedAt']}')?.toLocal(),
       groups: ((j['groups'] as List?) ?? const [])
           .map((e) => GoldPriceGroup.fromJson((e as Map).cast<String, dynamic>(), pageCurrency: currency))

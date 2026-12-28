@@ -61,4 +61,10 @@ export class UpdateSymbolDto {
   @IsString()
   @IsOptional()
   categoryId?: string | null;
+
+  /** The price shown under it: another pair's id, or XAUUSD / XAGUSD. Null or empty: none. */
+  @Transform(({ value }: { value: unknown }) => (value === undefined ? value : value || null))
+  @IsString()
+  @IsOptional()
+  compareWith?: string | null;
 }

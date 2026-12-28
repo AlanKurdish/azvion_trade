@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import api from '../lib/api';
 import { apiErrorMessage } from '../lib/apiError';
-import { formatPrice, pricingProblem } from '../lib/gold';
+import { useExchangeRate } from '../lib/exchangeRate';
+import { formatPrice, nameIn, pricingProblem, type GoldLang, type GoldNames } from '../lib/gold';
 import { useLiveQuotes } from '../lib/liveQuotes';
 import { FormulaError, METAL_PAIRS, parseFormula, type MetalPair, type Quote } from '../lib/priceFormula';
 import FormulaEditor from '../components/price/FormulaEditor';
 import LiveDot from '../components/price/LiveDot';
-import { Plus, Pencil, Download, Search, Trash2 } from 'lucide-react';
+import { Layers, Plus, Pencil, Download, Search, Trash2 } from 'lucide-react';
 
 interface MtSymbol {
   symbol: string;
@@ -19,8 +21,10 @@ const emptyForm = {
   name: '', displayName: '', mtSymbol: '',
   lotSize: '', amount: '', amountLabel: '', formula: '', commission: '',
   commissionUser: '', commissionShop: '', isTradable: false,
-  isReadOnly: false, categoryId: '',
+  isReadOnly: false, categoryId: '', compareWith: '',
 };
+
+const isMetal = (v: string): v is MetalPair => (METAL_PAIRS as readonly string[]).includes(v);
 
 /** What customers see right now: the formula's result, or the ask price without one. Null without a live price. */
 function customerPrice(formula: string | null, quote: Quote | undefined): number | null {
@@ -33,17 +37,22 @@ function customerPrice(formula: string | null, quote: Quote | undefined): number
   }
 }
 
-function LivePrice({ price }: { price: number | null }) {
+/** A live price in dollars and in dinars, the two the app can show. */
+function LivePrice({ price, rate }: { price: number | null; rate: number | null }) {
   if (price === null) return null;
   return (
-    <span className="flex items-center gap-1.5 mt-0.5 text-xs text-gray-300">
-      <LiveDot /> <span dir="ltr" className="tabular-nums">${formatPrice(price)}</span>
+    <span className="flex items-start gap-1.5 mt-0.5 text-xs text-gray-300">
+      <span className="mt-1"><LiveDot /></span>
+      <span dir="ltr" className="tabular-nums whitespace-nowrap">
+        ${formatPrice(price)}
+        {rate !== null && <span className="block text-gray-400">{formatPrice(price * rate)} IQD</span>}
+      </span>
     </span>
   );
 }
 
 export default function SymbolsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [symbols, setSymbols] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -53,7 +62,9 @@ export default function SymbolsPage() {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const quotes = useLiveQuotes();
-  const [categories, setCategories] = useState<Array<{ id: string; nameEn: string; nameAr: string; nameCkb: string }>>([]);
+  const rate = useExchangeRate();
+  const [categories, setCategories] = useState<Array<GoldNames & { id: string }>>([]);
+  const nameOf = (names: GoldNames) => nameIn(names, i18n.language as GoldLang);
 
   // MT symbols picker
   const [showMtPicker, setShowMtPicker] = useState(false);
@@ -111,6 +122,7 @@ export default function SymbolsPage() {
       isTradable: false,
       isReadOnly: false,
       categoryId: '',
+      compareWith: '',
     });
     setShowMtPicker(false);
     setEditing(null);
@@ -122,6 +134,24 @@ export default function SymbolsPage() {
   /** The broker's own name for gold or silver, e.g. XAUUSD.ecn. */
   const brokerSymbol = (pair: MetalPair): string =>
     quotes.metals[pair]?.symbol ?? symbols.find((s) => s.mtSymbol.startsWith(pair))?.mtSymbol ?? pair;
+
+  /** What is shown under a pair, and its price now. Null when nothing is. */
+  const comparison = (compareWith: string | null): { name: string; price: number | null } | null => {
+    if (!compareWith) return null;
+    if (isMetal(compareWith))
+      return { name: t(`symbols.compareOunce.${compareWith}`), price: quotes.metals[compareWith]?.ask ?? null };
+    const other = symbols.find((s) => s.id === compareWith);
+    return other && { name: other.displayName, price: customerPrice(other.formula, quotes.bySymbol[other.mtSymbol]) };
+  };
+
+  const setCategory = async (sym: { id: string }, categoryId: string) => {
+    try {
+      await api.patch(`/symbols/${sym.id}`, { categoryId: categoryId || null });
+    } catch (err) {
+      alert(apiErrorMessage(err, t('symbols.categorySaveFailed')));
+    }
+    loadSymbols();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,6 +174,7 @@ export default function SymbolsPage() {
       commissionUser: parseFloat(form.commissionUser || '0'),
       commissionShop: parseFloat(form.commissionShop || '0'),
       categoryId: form.categoryId || null,
+      compareWith: form.compareWith || null,
     };
     if (!payload.amountLabel) delete payload.amountLabel;
     // An emptied formula goes away: back to the market price.
@@ -180,6 +211,7 @@ export default function SymbolsPage() {
       commissionShop: String(sym.commissionShop ?? '0'),
       isTradable: sym.isTradable,
       isReadOnly: !!sym.isReadOnly, categoryId: sym.categoryId || '',
+      compareWith: sym.compareWith || '',
     });
     setShowForm(true);
   };
@@ -213,6 +245,9 @@ export default function SymbolsPage() {
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-2xl font-bold">{t('symbols.title')}</h2>
         <div className="flex gap-3">
+          <Link to="/dashboard/categories" className="flex items-center gap-2 px-4 py-2 border border-[#334155] rounded-lg font-semibold hover:border-[#D4AF37]">
+            <Layers size={18} /> {t('symbols.manageCategories')}
+          </Link>
           <button onClick={openAddFromMt} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700">
             <Download size={18} /> {t('symbols.importMt5')}
           </button>
@@ -240,20 +275,38 @@ export default function SymbolsPage() {
             </tr>
           </thead>
           <tbody>
-            {symbols.map((sym) => (
+            {symbols.map((sym) => {
+              const under = comparison(sym.compareWith);
+              return (
               <tr key={sym.id} className="border-b border-[#334155]/50 hover:bg-white/5">
-                <td className="px-6 py-3 font-semibold">{sym.displayName}</td>
+                <td className="px-6 py-3 font-semibold">
+                  {sym.displayName}
+                  {under && (
+                    <span className="block mt-1 text-xs font-normal text-gray-400">
+                      {t('symbols.compareWith', { name: under.name })}
+                      <LivePrice price={under.price} rate={rate} />
+                    </span>
+                  )}
+                </td>
                 <td className="px-6 py-3 text-gray-400">{sym.mtSymbol}</td>
                 <td className="px-6 py-3">{sym.lotSize}</td>
                 <td className="px-6 py-3">{sym.amount}{sym.amountLabel && <span className="text-gray-400 text-xs ms-1">({sym.amountLabel})</span>}</td>
                 <td className="px-6 py-3 text-gray-400 text-sm">
                   <span dir="ltr" className="font-mono">{sym.formula || '—'}</span>
-                  <LivePrice price={customerPrice(sym.formula, quotes.bySymbol[sym.mtSymbol])} />
+                  <LivePrice price={customerPrice(sym.formula, quotes.bySymbol[sym.mtSymbol])} rate={rate} />
                 </td>
                 <td className="px-6 py-3 text-blue-400">${Number(sym.commissionUser ?? sym.commission ?? 0).toFixed(2)}</td>
                 <td className="px-6 py-3 text-purple-400">${Number(sym.commissionShop ?? sym.commission ?? 0).toFixed(2)}</td>
                 <td className="px-6 py-3 text-gray-400 text-sm">
-                  {sym.category ? sym.category.nameEn : <span className="text-gray-600">—</span>}
+                  <select
+                    value={sym.categoryId ?? ''}
+                    onChange={(e) => setCategory(sym, e.target.value)}
+                    aria-label={`${t('symbols.category')}: ${sym.displayName}`}
+                    className="max-w-44 px-2 py-1.5 bg-[#0f172a] border border-[#334155] rounded-lg text-white"
+                  >
+                    <option value="">{t('symbols.noCategory')}</option>
+                    {categories.map((c) => <option key={c.id} value={c.id}>{nameOf(c)}</option>)}
+                  </select>
                 </td>
                 <td className="px-6 py-3">
                   <button onClick={() => toggleTradable(sym)} className={`w-10 h-5 rounded-full transition-colors ${sym.isTradable ? 'bg-green-500' : 'bg-gray-600'}`}>
@@ -276,7 +329,8 @@ export default function SymbolsPage() {
                   </button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {symbols.length === 0 && (
               <tr><td colSpan={11} className="text-center py-8 text-gray-400">{t('symbols.noSymbols')}</td></tr>
             )}
@@ -430,13 +484,37 @@ export default function SymbolsPage() {
               <select
                 value={form.categoryId}
                 onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                aria-label={t('symbols.category')}
                 className="px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white"
               >
                 <option value="">{t('symbols.noCategory')}</option>
                 {categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nameEn}</option>
+                  <option key={c.id} value={c.id}>{nameOf(c)}</option>
                 ))}
               </select>
+              <div className="col-span-2">
+                <label htmlFor="compareWith" className="block text-xs text-gray-400 mb-1">{t('symbols.compareLabel')}</label>
+                <select
+                  id="compareWith"
+                  value={form.compareWith}
+                  onChange={(e) => setForm({ ...form, compareWith: e.target.value })}
+                  className="w-full px-3 py-2 bg-[#0f172a] border border-[#334155] rounded-lg text-white"
+                >
+                  <option value="">{t('symbols.compareNone')}</option>
+                  <optgroup label={t('symbols.comparePairs')}>
+                    {symbols.filter((s) => s.id !== editing?.id).map((s) => (
+                      <option key={s.id} value={s.id}>{s.displayName}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t('symbols.compareMarket')}>
+                    {METAL_PAIRS.map((pair) => (
+                      <option key={pair} value={pair}>{t(`symbols.compareOunce.${pair}`)}</option>
+                    ))}
+                  </optgroup>
+                </select>
+                <LivePrice price={comparison(form.compareWith)?.price ?? null} rate={rate} />
+                <p className="mt-1 text-xs text-gray-500">{t('symbols.compareHelp')}</p>
+              </div>
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={form.isTradable} onChange={(e) => setForm({ ...form, isTradable: e.target.checked })} className="w-4 h-4" />
                 <span>{t('symbols.tradable')}</span>

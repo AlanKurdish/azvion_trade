@@ -6,6 +6,10 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { IsString, IsNotEmpty } from 'class-validator';
 import { AppConfigService, UpdateAppConfigDto } from './app-config.service';
+import {
+  ExchangeRateService,
+  UpdateExchangeRateDto,
+} from '../exchange-rate/exchange-rate.service';
 
 class UpdateSettingDto {
   @IsString()
@@ -18,6 +22,7 @@ export class SettingsController {
   constructor(
     private prisma: PrismaService,
     private appConfig: AppConfigService,
+    private exchangeRate: ExchangeRateService,
   ) {}
 
   /**
@@ -35,6 +40,21 @@ export class SettingsController {
   @Roles(Role.ADMIN)
   updateAppConfig(@Body() dto: UpdateAppConfigDto) {
     return this.appConfig.update(dto);
+  }
+
+  /** The dinars for 1 dollar, which every price in dinars is worked out with. */
+  @Get('exchange-rate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  getExchangeRate() {
+    return this.exchangeRate.view();
+  }
+
+  @Put('exchange-rate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  updateExchangeRate(@Body() dto: UpdateExchangeRateDto) {
+    return this.exchangeRate.update(dto.usdToIqd);
   }
 
   @Get('privacy-policy')

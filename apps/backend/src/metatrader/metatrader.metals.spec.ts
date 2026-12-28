@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import WebSocket from 'ws';
+import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WsGateway } from '../websocket/websocket.gateway';
 import { MetatraderService } from './metatrader.service';
@@ -30,6 +31,7 @@ describe('MetatraderService gold and silver quotes', () => {
         symbol: { findMany: async () => tradable.map((mtSymbol) => ({ mtSymbol })) },
       } as unknown as PrismaService,
       gateway as unknown as WsGateway,
+      new ExchangeRateService({} as PrismaService),
     );
     service.logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
     service.priceWs = {

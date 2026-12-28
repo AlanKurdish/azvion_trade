@@ -443,7 +443,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                                   Expanded(
                                     child: _Cell(
                                       label: t.tr('boughtAt'),
-                                      value: _tradePrice(trade['customerPrice']),
+                                      value: _tradePrice(openedPriceOf(trade)),
                                       color: c.text,
                                       note: _tradeTime(trade['openedAt']),
                                     ),

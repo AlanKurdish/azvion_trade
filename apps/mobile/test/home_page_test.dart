@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:azin_forex/core/currency/currency_prefs.dart';
 import 'package:azin_forex/core/di/injection.dart';
 import 'package:azin_forex/core/theme/app_theme.dart';
 import 'package:azin_forex/core/utils/price_format.dart';
@@ -106,6 +107,7 @@ void main() {
           datasource: products,
           slides: slides,
           prefs: prefs ?? ProductPrefs(),
+          currency: CurrencyPrefs(),
           events: (name) => server[name]!.stream,
         ),
       ),

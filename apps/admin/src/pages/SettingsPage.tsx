@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../lib/api';
 import AppControlCard from '../components/AppControlCard';
+import ExchangeRateCard from '../components/ExchangeRateCard';
 
 export default function SettingsPage() {
   const { t } = useTranslation();
@@ -90,6 +91,8 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8">
       <h2 className="text-2xl font-bold">{t('settings.title')}</h2>
+
+      <ExchangeRateCard />
 
       <AppControlCard />
 

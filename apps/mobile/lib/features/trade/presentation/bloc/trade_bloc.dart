@@ -62,7 +62,10 @@ class PriceUpdated extends TradeEvent {
   final double? bid;
   final double? ask;
   final double? formulaPrice;
-  PriceUpdated({this.bid, this.ask, this.formulaPrice});
+
+  /// The event as it came: with dinars and the price to compare with, where the server sends them.
+  final Map<String, dynamic>? live;
+  PriceUpdated({this.bid, this.ask, this.formulaPrice, this.live});
 }
 
 // --- States ---
@@ -80,6 +83,9 @@ class TradeReady extends TradeState {
   final double? liveBid;
   final double? liveAsk;
   final double? liveFormulaPrice;
+
+  /// The event [liveFormulaPrice] came with.
+  final Map<String, dynamic>? live;
   final bool isBuying;
   final String? successMessage;
   final String? errorMessage;
@@ -90,6 +96,7 @@ class TradeReady extends TradeState {
     this.liveBid,
     this.liveAsk,
     this.liveFormulaPrice,
+    this.live,
     this.isBuying = false,
     this.successMessage,
     this.errorMessage,
@@ -101,6 +108,7 @@ class TradeReady extends TradeState {
     double? liveBid,
     double? liveAsk,
     double? liveFormulaPrice,
+    Map<String, dynamic>? live,
     bool? isBuying,
     String? successMessage,
     String? errorMessage,
@@ -111,6 +119,7 @@ class TradeReady extends TradeState {
       liveBid: liveBid ?? this.liveBid,
       liveAsk: liveAsk ?? this.liveAsk,
       liveFormulaPrice: liveFormulaPrice ?? this.liveFormulaPrice,
+      live: live ?? this.live,
       isBuying: isBuying ?? this.isBuying,
       successMessage: successMessage,
       errorMessage: errorMessage,
@@ -119,7 +128,7 @@ class TradeReady extends TradeState {
   }
 
   @override
-  List<Object?> get props => [openTrades, liveBid, liveAsk, liveFormulaPrice, isBuying, successMessage, errorMessage, tradePnls];
+  List<Object?> get props => [openTrades, liveBid, liveAsk, liveFormulaPrice, live, isBuying, successMessage, errorMessage, tradePnls];
 }
 
 // --- Bloc ---
@@ -172,6 +181,7 @@ class TradeBloc extends Bloc<TradeEvent, TradeState> {
         liveBid: current.liveBid,
         liveAsk: current.liveAsk,
         liveFormulaPrice: current.liveFormulaPrice,
+        live: current.live,
         tradePnls: current.tradePnls,
         successMessage: 'Trade opened successfully!',
       ));
@@ -198,6 +208,7 @@ class TradeBloc extends Bloc<TradeEvent, TradeState> {
         liveBid: current.liveBid,
         liveAsk: current.liveAsk,
         liveFormulaPrice: current.liveFormulaPrice,
+        live: current.live,
         tradePnls: updatedPnls,
         successMessage: 'Trade closed successfully!',
       ));
@@ -212,6 +223,7 @@ class TradeBloc extends Bloc<TradeEvent, TradeState> {
         liveBid: event.bid,
         liveAsk: event.ask,
         liveFormulaPrice: event.formulaPrice,
+        live: event.live,
       ));
     } else {
       emit(TradeReady(
@@ -219,6 +231,7 @@ class TradeBloc extends Bloc<TradeEvent, TradeState> {
         liveBid: event.bid,
         liveAsk: event.ask,
         liveFormulaPrice: event.formulaPrice,
+        live: event.live,
       ));
     }
   }
@@ -253,7 +266,7 @@ class TradeBloc extends Bloc<TradeEvent, TradeState> {
         }
         final formulaPrice = (data['formulaPrice'] as num?)?.toDouble();
         if (formulaPrice != null) {
-          add(PriceUpdated(formulaPrice: formulaPrice));
+          add(PriceUpdated(formulaPrice: formulaPrice, live: data));
         }
       }
     });

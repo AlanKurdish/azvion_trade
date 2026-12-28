@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../bloc/trade_bloc.dart';
+import '../widgets/comparison_line.dart';
+import '../../../../core/currency/currency_prefs.dart';
+import '../../../../core/currency/currency_switch.dart';
 import '../../../../core/di/injection.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -52,7 +55,10 @@ class _TradeDetailView extends StatelessWidget {
       future: _resolveCommission(),
       builder: (context, snapshot) {
         final commission = snapshot.data ?? 0;
-        return _buildBody(context, mtSymbol, commission);
+        return ListenableBuilder(
+          listenable: sl<CurrencyPrefs>(),
+          builder: (context, _) => _buildBody(context, mtSymbol, commission),
+        );
       },
     );
   }
@@ -60,6 +66,7 @@ class _TradeDetailView extends StatelessWidget {
   Widget _buildBody(BuildContext context, String mtSymbol, double commission) {
     final t = AppLocalizations.of(context);
     final c = context.colors;
+    final currency = sl<CurrencyPrefs>();
 
     return PopScope(
       onPopInvokedWithResult: (didPop, result) {
@@ -70,6 +77,7 @@ class _TradeDetailView extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: Text(symbol['displayName'] ?? symbol['name'] ?? ''),
+          actions: const [CurrencySwitch(margin: EdgeInsetsDirectional.only(end: 12))],
         ),
         body: BlocConsumer<TradeBloc, TradeState>(
           listener: (context, state) {
@@ -105,6 +113,7 @@ class _TradeDetailView extends StatelessWidget {
             final hasLive = hasFormula || liveBid != null || liveAsk != null;
             final livePrice = liveFormulaPrice ?? 0.0;
             final liveTotalCost = livePrice + commission;
+            final dinars = (tradeReady?.live?['formulaPriceIqd'] as num?)?.toDouble();
 
             return Column(
               children: [
@@ -158,14 +167,15 @@ class _TradeDetailView extends StatelessWidget {
                                   final mid = liveFormulaPrice ?? liveAsk ?? liveBid ?? 0;
                                   // Spread = commission (matches what the user pays
                                   // vs. what they'd get back closing immediately).
-                                  final sellPrice = mid;
-                                  final buyPrice = mid + commission;
+                                  final sellPrice = currency.amount(mid, iqd: dinars);
+                                  final buyPrice = currency.amount(mid, iqd: dinars, fee: commission);
                                   return Row(
                                     children: [
                                       Expanded(
                                         child: PriceTile(
                                           label: t.tr('sell'),
                                           value: formatPrice(sellPrice),
+                                          unit: currency.shown.code,
                                           color: c.sell,
                                           large: true,
                                         ),
@@ -175,6 +185,7 @@ class _TradeDetailView extends StatelessWidget {
                                         child: PriceTile(
                                           label: t.tr('buy'),
                                           value: formatPrice(buyPrice),
+                                          unit: currency.shown.code,
                                           color: c.buy,
                                           large: true,
                                         ),
@@ -204,6 +215,7 @@ class _TradeDetailView extends StatelessWidget {
                                     ],
                                   ),
                                 ),
+                              ComparisonLine(symbol: symbol, live: tradeReady?.live, currency: currency),
                             ],
                           ),
                         ),
@@ -217,7 +229,11 @@ class _TradeDetailView extends StatelessWidget {
                                 child: Text(t.tr('buyPrice'), style: TextStyle(fontSize: 14, color: c.muted)),
                               ),
                               Text(
-                                liveFormulaPrice != null ? money(liveTotalCost) : '...',
+                                liveFormulaPrice == null
+                                    ? '...'
+                                    : currency.shown == PriceCurrency.usd
+                                    ? money(liveTotalCost)
+                                    : '${formatPrice(currency.amount(livePrice, iqd: dinars, fee: commission))} ${currency.shown.code}',
                                 textDirection: TextDirection.ltr,
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
@@ -256,6 +272,7 @@ class _TradeDetailView extends StatelessWidget {
                         label: Text(
                           isBuying
                               ? t.tr('openingTrade')
+                              // What is taken from the balance, which is in dollars.
                               : liveFormulaPrice != null
                                   ? '${t.tr('buy')} · ${money(liveTotalCost)}'
                                   : t.tr('waitingPrice'),
