@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../bloc/trade_bloc.dart';
 import '../widgets/comparison_line.dart';
+import '../widgets/last_price_note.dart';
 import '../../../../core/currency/currency_prefs.dart';
 import '../../../../core/currency/currency_switch.dart';
 import '../../../../core/di/injection.dart';
@@ -114,6 +115,7 @@ class _TradeDetailView extends StatelessWidget {
             final livePrice = liveFormulaPrice ?? 0.0;
             final liveTotalCost = livePrice + commission;
             final dinars = (tradeReady?.live?['formulaPriceIqd'] as num?)?.toDouble();
+            final isOpen = isMarketOpen(tradeReady?.live ?? const {});
 
             return Column(
               children: [
@@ -155,7 +157,11 @@ class _TradeDetailView extends StatelessWidget {
                                   ),
                                   if (hasLive) ...[
                                     const SizedBox(width: 8),
-                                    StatusPill(label: t.tr('live'), color: c.buy, dot: true),
+                                    StatusPill(
+                                      label: t.tr(isOpen ? 'live' : 'closed'),
+                                      color: isOpen ? c.buy : c.sell,
+                                      dot: true,
+                                    ),
                                   ],
                                 ],
                               ),
@@ -215,6 +221,7 @@ class _TradeDetailView extends StatelessWidget {
                                     ],
                                   ),
                                 ),
+                              if (hasLive && !isOpen) LastPriceNote(price: tradeReady!.live!),
                               ComparisonLine(symbol: symbol, live: tradeReady?.live, currency: currency),
                             ],
                           ),
@@ -261,7 +268,7 @@ class _TradeDetailView extends StatelessWidget {
                       width: double.infinity,
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
-                        onPressed: (isBuying || liveFormulaPrice == null)
+                        onPressed: (isBuying || liveFormulaPrice == null || !isOpen)
                             ? null
                             : () {
                                 context.read<TradeBloc>().add(OpenTradeRequested(symbol['id']));
@@ -272,6 +279,8 @@ class _TradeDetailView extends StatelessWidget {
                         label: Text(
                           isBuying
                               ? t.tr('openingTrade')
+                              : liveFormulaPrice != null && !isOpen
+                              ? t.tr('marketClosed')
                               // What is taken from the balance, which is in dollars.
                               : liveFormulaPrice != null
                                   ? '${t.tr('buy')} · ${money(liveTotalCost)}'

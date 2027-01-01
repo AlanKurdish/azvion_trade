@@ -32,9 +32,41 @@ export interface MetalQuote {
   symbol: string;
   bid: number;
   ask: number;
-  /** When it reached this server (ms). */
+  /** When it was last live (ms); 0 when that is not known. */
   at: number;
 }
+
+/** One symbol in the bridge's `prices` message. */
+interface BridgePrice {
+  symbol: string;
+  bid: number;
+  ask: number;
+  /** The broker's clock, in seconds. */
+  time: number;
+  trade_mode?: number;
+}
+
+/** The last quote of an MT5 symbol. */
+interface LastQuote {
+  bid: number;
+  ask: number;
+  time: number;
+  mode: number;
+  /** When it came to be (ms); null when that is not known. */
+  at: number | null;
+}
+
+/** Where the last quotes are stored, to start from after a restart. */
+const LAST_QUOTES_KEY = 'last_quotes';
+/** Not live any more when nothing was heard of it for this long: the bridge is away. */
+const HEARD_MS = 30_000;
+/** Nor when it stood still for this long: the bridge goes on repeating the last quote of a closed market. */
+const STILL_MS = 10 * 60_000;
+const KEEP_EVERY_MS = 10_000;
+const SAVE_EVERY_MS = 60_000;
+/** The broker's clock is some quarters of an hour away from UTC, never more than this. */
+const QUARTER_MS = 15 * 60_000;
+const MAX_AHEAD_MS = 14 * 3600_000;
 
 /** What the price of a pair is worked out from. */
 interface PairPrice {
@@ -71,11 +103,21 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   private comparedPairs = new Map<string, PairPrice>();
   /** MT5 symbols of compared pairs only: not sent to users on their own. */
   private comparedOnly = new Set<string>();
-  private lastQuotes = new Map<string, { bid: number; ask: number }>();
+  private lastQuotes = new Map<string, LastQuote>();
+  /** When the bridge last sent a quote of a symbol (ms). */
+  private heardAt = new Map<string, number>();
+  /** How far the broker's clock is ahead of UTC (ms); null until a quote is seen to change. */
+  private brokerAhead: number | null = null;
+  /** The symbols that the apps were last told are live. */
+  private saidLive = new Set<string>();
+  private keepTimer: NodeJS.Timeout | null = null;
+  private stopRates: (() => void) | null = null;
+  private savedAt = 0;
+  private unsaved = false;
+  private simulated = false;
 
   // Gold and silver, which always stream because gold prices can follow them.
   private metalSymbols = new Map<MetalPair, string>(); // pair -> the broker's name
-  private metalQuotes = new Map<MetalPair, MetalQuote>();
   private metalListeners = new Set<() => void>();
   /** Streamed only for the gold prices: not a tradable symbol, so not sent to users. */
   private quoteOnly = new Set<string>();
@@ -93,8 +135,9 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
-    const mode = this.configService.get<string>('MT_BRIDGE_MODE', 'mock');
-    if (mode === 'mt5') {
+    this.simulated = this.configService.get<string>('MT_BRIDGE_MODE', 'mock') !== 'mt5';
+    await this.startFromLastQuotes();
+    if (!this.simulated) {
       await this.checkAndConnect();
     } else {
       this.logger.log(
@@ -104,6 +147,8 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    if (this.keepTimer) clearInterval(this.keepTimer);
+    this.stopRates?.();
     this.disconnectPriceStream();
     this.stopPositionPolling();
   }
@@ -216,8 +261,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
           );
           if (msg.type === 'prices') {
             this.lastPriceAt = Date.now();
-            this.handleMetalQuotes(msg.data);
-            this.handlePriceUpdate(msg.data);
+            this.handlePrices(msg.data);
           } else if (msg.type === 'positions') {
             this.handlePositionUpdate(msg.data);
           }
@@ -336,7 +380,10 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
       this.streamedPairs.set(pair.mtSymbol, list);
     }
     this.comparedPairs = new Map(compared.map((p) => [p.id, p]));
+    this.comparedOnly = new Set(compared.map((p) => p.mtSymbol).filter((s) => !this.streamedPairs.has(s)));
     this.logger.log(`Pairs refreshed: ${pairs.length} streamed, ${compared.length} compared with`);
+    // While the market is closed no price comes that would bring the change.
+    this.sendLastPrices();
   }
 
   /** The price of a pair at a quote of its MT5 symbol; null when its formula gives none. */
@@ -444,7 +491,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
         );
       }
       for (const pair of METAL_PAIRS) {
-        if (!found.has(pair)) found.set(pair, find(names, pair) ?? pair);
+        if (!found.has(pair)) found.set(pair, find(names, pair) ?? this.metalSymbols.get(pair) ?? pair);
       }
     }
     if (!ws || this.priceWs !== ws || ws.readyState !== WebSocket.OPEN) return;
@@ -458,31 +505,158 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Gold prices follow: ${names.join(', ')}`);
   }
 
-  /** Keeps the last gold and silver quotes and tells whoever prices by them. */
-  private handleMetalQuotes(
-    prices: Array<{ symbol: string; bid: number; ask: number }>,
-  ) {
-    let any = false;
-    for (const [pair, symbol] of this.metalSymbols) {
-      const p = prices.find((x) => x.symbol === symbol);
+  // --- The last prices, for while no new ones come ---
+
+  /** Reads the stored quotes, and keeps them stored and the apps informed from here on. */
+  private async startFromLastQuotes() {
+    this.wsGateway.lastPrices = () => this.lastPrices();
+    try {
+      await this.refreshFormulaCache();
+      await this.readLastQuotes();
+    } catch (err) {
+      this.logger.warn(`Starting without the last prices: ${(err as Error).message}`);
+    }
+    this.stopRates = this.rates.onChange(() => this.sendLastPrices());
+    this.keepTimer = setInterval(() => void this.keepLast(), KEEP_EVERY_MS);
+    this.keepTimer.unref();
+  }
+
+  private async readLastQuotes() {
+    const row = await this.prisma.appSetting.findUnique({ where: { key: LAST_QUOTES_KEY } });
+    if (!row?.value) return;
+    const { ahead, metals, quotes } = JSON.parse(row.value);
+    const number = (n: unknown): n is number => typeof n === 'number' && isFinite(n);
+    for (const [symbol, q] of Object.entries<any>(quotes ?? {})) {
+      if (!(number(q?.bid) && q.bid > 0 && number(q?.ask) && q.ask > 0)) continue;
+      this.lastQuotes.set(symbol, {
+        bid: q.bid,
+        ask: q.ask,
+        time: number(q.time) ? q.time : 0,
+        mode: number(q.mode) ? q.mode : 4,
+        at: number(q.at) ? q.at : null,
+      });
+    }
+    this.brokerAhead = number(ahead) ? ahead : null;
+    for (const pair of METAL_PAIRS) {
+      if (typeof metals?.[pair] === 'string') this.metalSymbols.set(pair, metals[pair]);
+    }
+    this.quoteOnly = new Set([...this.metalSymbols.values()].filter((s) => !this.streamedPairs.has(s)));
+    this.logger.log(`Last prices known of: ${[...this.lastQuotes.keys()].join(', ')}`);
+  }
+
+  private async saveLastQuotes() {
+    const value = JSON.stringify({
+      ahead: this.brokerAhead,
+      metals: Object.fromEntries(this.metalSymbols),
+      quotes: Object.fromEntries(this.lastQuotes),
+    });
+    this.savedAt = Date.now();
+    this.unsaved = false;
+    try {
+      await this.prisma.appSetting.upsert({
+        where: { key: LAST_QUOTES_KEY },
+        update: { value },
+        create: { key: LAST_QUOTES_KEY, value },
+      });
+    } catch (err) {
+      this.unsaved = true;
+      this.logger.warn(`Could not store the last prices: ${(err as Error).message}`);
+    }
+  }
+
+  /** Tells the apps when a price is not live any more, and stores the quotes now and then. */
+  private async keepLast() {
+    const ended = [...this.saidLive].filter((symbol) => !this.isLive(symbol));
+    if (ended.length > 0) {
+      for (const symbol of ended) this.saidLive.delete(symbol);
+      this.wsGateway.broadcastToAll('price:update:all', ended.flatMap((s) => this.pricesOf(s)));
+    }
+    if (this.unsaved && (ended.length > 0 || Date.now() - this.savedAt >= SAVE_EVERY_MS)) {
+      await this.saveLastQuotes();
+    }
+  }
+
+  private recordQuotes(prices: BridgePrice[]) {
+    const now = Date.now();
+    for (const { symbol, bid, ask, time, trade_mode } of prices) {
       // The bridge sends 0 for a symbol that has no quote yet.
-      if (!p || !(p.bid > 0) || !(p.ask > 0)) continue;
-      this.metalQuotes.set(pair, { symbol, bid: p.bid, ask: p.ask, at: Date.now() });
-      any = true;
-    }
-    if (!any) return;
-    for (const listener of this.metalListeners) {
-      try {
-        listener();
-      } catch (err) {
-        this.logger.error('A gold price listener failed', err as Error);
+      if (!(bid > 0) || !(ask > 0)) continue;
+      const last = this.lastQuotes.get(symbol);
+      const followed = now - (this.heardAt.get(symbol) ?? 0) < HEARD_MS;
+      this.heardAt.set(symbol, now);
+      const same = last && last.bid === bid && last.ask === ask && last.time === time;
+      let at: number | null;
+      if (same) {
+        at = last.at;
+      } else if (last && followed) {
+        at = now; // it changed before our eyes
+        const ahead = time * 1000 - now;
+        const rounded = Math.round(ahead / QUARTER_MS) * QUARTER_MS;
+        if (Math.abs(ahead - rounded) < 60_000 && Math.abs(rounded) <= MAX_AHEAD_MS) this.brokerAhead = rounded;
+      } else {
+        at = null; // the first one in a while: it may be from before the market closed
       }
+      if (at === null && this.brokerAhead !== null) at = Math.min(now, time * 1000 - this.brokerAhead);
+      this.lastQuotes.set(symbol, { bid, ask, time, mode: trade_mode ?? 4, at });
+      if (!same) this.unsaved = true;
     }
+  }
+
+  /** Whether the price follows the market right now. */
+  private isLive(symbol: string): boolean {
+    const now = Date.now();
+    const at = this.lastQuotes.get(symbol)?.at ?? null;
+    return at !== null && now - at < STILL_MS && now - (this.heardAt.get(symbol) ?? 0) < HEARD_MS;
+  }
+
+  /**
+   * What users get for an MT5 symbol: the last price of each of its pairs; nothing before its first
+   * quote. `live` is false once the price does not follow the market any more, and `at` is when it
+   * did. `tradeMode` is the broker's, whatever `live` says: apps up to 1.0.2+9 hide a pair by it.
+   * `formulaPrice` is in dollars, as apps that do not know dinars yet expect.
+   */
+  private pricesOf(symbol: string): any[] {
+    const quote = this.lastQuotes.get(symbol);
+    if (!quote || this.quoteOnly.has(symbol) || this.comparedOnly.has(symbol)) return [];
+    const price = (formulaPrice: number | null, more: object) => ({
+      symbol,
+      formulaPrice,
+      formulaPriceIqd: formulaPrice === null ? null : this.rates.toIqd(formulaPrice),
+      usdToIqd: this.rates.usdToIqd,
+      timestamp: quote.time,
+      tradeMode: quote.mode,
+      live: this.isLive(symbol),
+      at: quote.at === null ? null : new Date(quote.at).toISOString(),
+      ...more,
+    });
+    const pairs = this.streamedPairs.get(symbol);
+    // Still subscribed, although none of its pairs is tradable any more: open trades follow it.
+    if (!pairs) return [price(quote.ask, {})];
+    return pairs.map((pair) =>
+      price(this.pairPrice(pair, quote), {
+        symbolId: pair.id,
+        compare: this.comparePrice(pair.compareWith),
+      }),
+    );
+  }
+
+  private lastPrices(): any[] {
+    return [...this.lastQuotes.keys()].flatMap((symbol) => this.pricesOf(symbol));
+  }
+
+  private sendLastPrices() {
+    const prices = this.lastPrices();
+    if (prices.length > 0) this.wsGateway.broadcastToAll('price:update:all', prices);
   }
 
   /** The last quote of gold (XAUUSD) or silver (XAGUSD), or null before the first one. */
   metalQuote(pair: MetalPair): MetalQuote | null {
-    return this.metalQuotes.get(pair) ?? null;
+    const symbol = this.metalSymbols.get(pair);
+    const quote = symbol && this.lastQuotes.get(symbol);
+    if (!quote) return null;
+    // A quote that only stands still for a moment is still live.
+    const at = this.isLive(symbol) ? this.heardAt.get(symbol)! : (quote.at ?? 0);
+    return { symbol, bid: quote.bid, ask: quote.ask, at };
   }
 
   /** Calls `listener` on every new gold or silver quote; returns how to stop it. */
@@ -544,49 +718,28 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private async handlePriceUpdate(
-    prices: Array<{
-      symbol: string;
-      bid: number;
-      ask: number;
-      time: number;
-      trade_mode?: number;
-    }>,
-  ) {
+  /** New quotes from the bridge, a few times a second. */
+  private handlePrices(prices: BridgePrice[]) {
     // All of them first: a pair can be compared with one of another symbol.
-    for (const { symbol, bid, ask } of prices) {
-      // The bridge sends 0 for a symbol that has no quote yet.
-      if (bid > 0 && ask > 0) this.lastQuotes.set(symbol, { bid, ask });
-    }
+    this.recordQuotes(prices);
 
-    // `formulaPrice` is in dollars, as apps that do not know dinars yet expect.
-    const userPrices: any[] = [];
-    for (const price of prices) {
-      if (this.quoteOnly.has(price.symbol) || this.comparedOnly.has(price.symbol)) continue;
-      const send = (formulaPrice: number | null, more: object) => {
-        const priceData = {
-          symbol: price.symbol,
-          formulaPrice,
-          formulaPriceIqd: formulaPrice === null ? null : this.rates.toIqd(formulaPrice),
-          usdToIqd: this.rates.usdToIqd,
-          timestamp: price.time,
-          tradeMode: price.trade_mode ?? 4,
-          ...more,
-        };
-        this.wsGateway.emitPriceUpdate(price.symbol, priceData);
-        userPrices.push(priceData);
-      };
-      const pairs = this.streamedPairs.get(price.symbol);
-      // Still subscribed, although none of its pairs is tradable any more: open trades follow it.
-      if (!pairs) send(price.ask, {});
-      for (const pair of pairs ?? []) {
-        send(this.pairPrice(pair, price), {
-          symbolId: pair.id,
-          compare: this.comparePrice(pair.compareWith),
-        });
+    const metals = [...this.metalSymbols.values()];
+    if (prices.some((p) => metals.includes(p.symbol) && p.bid > 0 && p.ask > 0)) {
+      for (const listener of this.metalListeners) {
+        try {
+          listener();
+        } catch (err) {
+          this.logger.error('A gold price listener failed', err as Error);
+        }
       }
     }
 
+    const userPrices = prices.flatMap((p) => this.pricesOf(p.symbol));
+    for (const price of userPrices) {
+      this.wsGateway.emitPriceUpdate(price.symbol, price);
+      if (price.live) this.saidLive.add(price.symbol);
+      else this.saidLive.delete(price.symbol);
+    }
     // Broadcast to ALL user clients
     this.wsGateway.broadcastToAll('price:update:all', userPrices);
 
@@ -902,11 +1055,6 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Whether the last contact found MetaTrader connected. */
-  get isConnected(): boolean {
-    return this.connected;
-  }
-
   /**
    * Check if the bridge is reachable and update connected flag.
    */
@@ -944,6 +1092,7 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
 
     const isConnected = await this.ensureConnected();
     if (!isConnected) {
+      if (!this.simulated) throw new Error('MetaTrader is not connected');
       this.logger.warn('MT5 not connected, returning mock trade');
       const mockId = `mock-${Date.now()}`;
       return {
@@ -984,6 +1133,8 @@ export class MetatraderService implements OnModuleInit, OnModuleDestroy {
 
     const isConnected = await this.ensureConnected();
     if (!isConnected) {
+      // Only a simulated trade gets a simulated result. That of a real one goes to the balance.
+      if (!this.simulated || !mtOrderId.startsWith('mock-')) throw new Error('MetaTrader is not connected');
       return {
         orderId: mtOrderId,
         positionId: mtOrderId,

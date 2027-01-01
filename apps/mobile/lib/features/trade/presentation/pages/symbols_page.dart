@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../bloc/symbols_bloc.dart';
 import '../widgets/comparison_line.dart';
+import '../widgets/last_price_note.dart';
 import 'trade_detail_page.dart';
 import '../../../../core/currency/currency_prefs.dart';
 import '../../../../core/currency/currency_switch.dart';
@@ -109,8 +110,8 @@ class _SymbolsPageState extends State<SymbolsPage> {
     ].where((section) => section.$2.isNotEmpty).toList();
   }
 
-  /// At least one pair can be traded now (MT5 trade mode 4).
-  bool get _marketOpen => _livePrices.values.any((p) => ((p['tradeMode'] as num?)?.toInt() ?? 4) == 4);
+  /// At least one pair can be traded now.
+  bool get _marketOpen => _livePrices.values.any(isMarketOpen);
 
   bool get _isLoggedIn {
     try {
@@ -177,30 +178,18 @@ class _SymbolsPageState extends State<SymbolsPage> {
               final hasUncategorized = sections.any((s) => s.$1 == null);
               final chosen = sections.where((s) => (s.$1?['id'] ?? 'uncat') == _selectedCategoryId);
 
-              // Only show symbols whose market is open (tradeMode == 4).
-              // Symbols with no live price yet are kept visible while we wait
-              // for the first WebSocket tick.
-              bool isOpen(dynamic sym) {
-                final lp = _livePrices[sym['id']?.toString() ?? '']
-                    ?? _livePrices[sym['mtSymbol']?.toString() ?? ''];
-                if (lp == null) return true; // waiting for first tick — keep visible
-                final tm = (lp['tradeMode'] as num?)?.toInt() ?? 4;
-                return tm == 4; // 4 = market open
-              }
-
               // Each pair, with a heading before the first one of every category. A single
               // category, or a list without any, needs none.
               final headings = _selectedCategoryId.isEmpty && sections.any((s) => s.$1 != null);
               final rows = <Object>[
-                for (final (category, symbols) in _selectedCategoryId.isEmpty ? sections : chosen)
-                  if (symbols.where(isOpen).toList() case final open when open.isNotEmpty) ...[
-                    if (headings)
-                      _Heading(
-                        key: ValueKey('heading_${category?['id'] ?? ''}'),
-                        label: category == null ? t.tr('other') : _categoryLabel(category, langCode),
-                      ),
-                    ...open.cast<Object>(),
-                  ],
+                for (final (category, symbols) in _selectedCategoryId.isEmpty ? sections : chosen) ...[
+                  if (headings)
+                    _Heading(
+                      key: ValueKey('heading_${category?['id'] ?? ''}'),
+                      label: category == null ? t.tr('other') : _categoryLabel(category, langCode),
+                    ),
+                  ...symbols.cast<Object>(),
+                ],
               ];
 
               return Column(
@@ -240,14 +229,14 @@ class _SymbolsPageState extends State<SymbolsPage> {
                       ),
                     ),
 
-                  // Symbol list — market-open only
+                  // Symbol list
                   Expanded(
                     child: RefreshIndicator(
                       onRefresh: () async {
                         context.read<SymbolsBloc>().add(LoadSymbols());
                       },
                       child: rows.isEmpty
-                          ? EmptyState(icon: Icons.access_time, title: t.tr('marketClosed'))
+                          ? EmptyState(icon: Icons.candlestick_chart_outlined, title: t.tr('noSymbols'))
                           : ListView.builder(
                               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                               itemCount: rows.length,
@@ -368,8 +357,7 @@ class _SymbolCard extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = context.colors;
     final formulaPrice = livePrice != null ? (livePrice!['formulaPrice'] as num?)?.toDouble() : null;
-    final tradeMode = livePrice != null ? (livePrice!['tradeMode'] as num?)?.toInt() ?? 4 : null;
-    final isSymbolOpen = tradeMode == null || tradeMode == 4;
+    final isOpen = livePrice == null ? null : isMarketOpen(livePrice!);
     final isReadOnly = symbol['isReadOnly'] == true;
     final hasPrice = formulaPrice != null;
     final dinars = (livePrice?['formulaPriceIqd'] as num?)?.toDouble();
@@ -435,10 +423,10 @@ class _SymbolCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 if (isReadOnly)
                   StatusPill(label: t.tr('readOnly'), color: c.warning)
-                else if (tradeMode != null)
+                else if (isOpen != null)
                   StatusPill(
-                    label: isSymbolOpen ? t.tr('open') : t.tr('closed'),
-                    color: isSymbolOpen ? c.buy : c.sell,
+                    label: isOpen ? t.tr('open') : t.tr('closed'),
+                    color: isOpen ? c.buy : c.sell,
                   ),
               ],
             ),
@@ -486,6 +474,7 @@ class _SymbolCard extends StatelessWidget {
                   ),
                 ],
               ),
+            if (hasPrice && isOpen == false) LastPriceNote(price: livePrice!),
             ComparisonLine(symbol: symbol, live: livePrice, currency: currency),
           ],
         ),

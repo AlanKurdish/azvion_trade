@@ -50,8 +50,7 @@ describe('MetatraderService gold and silver quotes', () => {
   };
   const tick = async (symbol: string, bid: number, ask: number) => {
     const prices = [{ symbol, bid, ask, time: 1 }];
-    service.handleMetalQuotes(prices);
-    await service.handlePriceUpdate(prices);
+    service.handlePrices(prices);
   };
 
   it('uses the names of the tradable symbols without asking the broker', async () => {

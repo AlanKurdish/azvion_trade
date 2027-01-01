@@ -26,6 +26,9 @@ export class WsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private userSockets = new Map<string, Set<string>>(); // userId -> Set<socketId>
   private userRoles = new Map<string, string>(); // userId -> role
 
+  /** The last price of every pair, set by the MetaTrader service (which needs this gateway itself). */
+  lastPrices: () => any[] = () => [];
+
   constructor(
     private jwtService: JwtService,
     private configService: ConfigService,
@@ -127,6 +130,10 @@ export class WsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(
       `Client ${client.id} subscribed to prices: ${names.join(', ')}`,
     );
+    // The next price may be days away: the market can be closed. All pairs, as in every broadcast,
+    // because an app that was not connected yet only names the pairs of its last screen.
+    const last = this.lastPrices();
+    if (last.length > 0) client.emit('price:update:all', last);
     return { event: 'subscribed', data: { symbols: names } };
   }
 

@@ -15,7 +15,7 @@ describe('TradesService.openTrade', () => {
   let bonus: number;
   let trades: any[];
   let failCreate: boolean;
-  let mt: { getPrice: jest.Mock; openPosition: jest.Mock; closePosition: jest.Mock; isConnected: boolean };
+  let mt: { getPrice: jest.Mock; openPosition: jest.Mock; closePosition: jest.Mock };
   let ws: { emitToUser: jest.Mock; emitAdminTradeOpened: jest.Mock };
   let service: TradesService;
 
@@ -27,7 +27,6 @@ describe('TradesService.openTrade', () => {
     trades = [];
     failCreate = false;
     mt = {
-      isConnected: true,
       getPrice: jest.fn().mockResolvedValue({ bid: 1894, ask: 1895 }),
       openPosition: jest.fn().mockResolvedValue({ orderId: '1', positionId: '777', openPrice: 1895 }),
       closePosition: jest.fn().mockResolvedValue({ closePrice: 1894, profit: -1 }),
@@ -110,12 +109,11 @@ describe('TradesService.openTrade', () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining('777'));
   });
 
-  it('does not take the simulated close of a lost connection for a real one', async () => {
-    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-    failCreate = true;
-    mt.isConnected = false;
-    await expect(service.openTrade('u', 's')).rejects.toThrow('database went away');
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('close it by hand'));
+  it('is refused without a live price, instead of costing only the fee', async () => {
+    mt.getPrice.mockResolvedValue({ bid: 0, ask: 0 });
+    await expect(service.openTrade('u', 's')).rejects.toThrow('no live price');
+    expect(mt.openPosition).not.toHaveBeenCalled();
+    expect(balance.toNumber()).toBe(2000);
   });
 
   it('has nothing to close for a simulated position', async () => {
@@ -130,6 +128,27 @@ describe('TradesService.openTrade', () => {
     bonus = 1000;
     await service.openTrade('u', 's');
     expect(balance.toNumber()).toBe(-1000);
+  });
+});
+
+describe('TradesService while MetaTrader is away', () => {
+  it.each([
+    ['the customer', (s: TradesService) => s.closeTrade('u', 't')],
+    ['an admin', (s: TradesService) => s.adminCloseTrade('t')],
+  ])('leaves the trade of %s open and the balance as it is', async (_who, close) => {
+    const $transaction = jest.fn();
+    const emitToUser = jest.fn();
+    const service = new TradesService(
+      {
+        trade: { findUnique: async () => ({ id: 't', userId: 'u', status: 'OPEN', mtOrderId: '777', symbol: {} }) },
+        $transaction,
+      } as unknown as PrismaService,
+      { closePosition: async () => { throw new Error('MetaTrader is not connected'); } } as unknown as MetatraderService,
+      { emitToUser } as unknown as WsGateway,
+    );
+    await expect(close(service)).rejects.toThrow('MetaTrader is not connected');
+    expect($transaction).not.toHaveBeenCalled();
+    expect(emitToUser).not.toHaveBeenCalled();
   });
 });
 

@@ -64,8 +64,7 @@ describe('MetatraderService customer prices', () => {
   const tick = async (quotes: Record<string, number>) => {
     sent = {};
     const prices = Object.entries(quotes).map(([symbol, ask]) => ({ symbol, bid: ask, ask, time: 1 }));
-    service.handleMetalQuotes(prices);
-    await service.handlePriceUpdate(prices);
+    service.handlePrices(prices);
   };
 
   it('streams every price in dollars and in dinars', async () => {

@@ -33,6 +33,7 @@ const Map<String, String> en = {
   'readOnly': 'READ ONLY',
   'noSymbols': 'No symbols available',
   'waitingPrice': 'Waiting for live price...',
+  'lastPrice': 'Last price',
   'live': 'Live',
   'pricesIn': 'Prices in',
   'pricesInDollars': 'Prices in dollars',

@@ -33,6 +33,7 @@ const Map<String, String> ar = {
   'readOnly': 'للقراءة فقط',
   'noSymbols': 'لا توجد رموز متاحة',
   'waitingPrice': 'في انتظار السعر المباشر...',
+  'lastPrice': 'آخر سعر',
   'live': 'مباشر',
   'pricesIn': 'الأسعار بـ',
   'pricesInDollars': 'الأسعار بالدولار',

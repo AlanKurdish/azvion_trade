@@ -33,6 +33,7 @@ const Map<String, String> ckb = {
   'readOnly': 'تەنها بۆ بینین',
   'noSymbols': 'هیچ هێمایەک بەردەست نییە',
   'waitingPrice': 'چاوەڕوانی نرخی ڕاستەوخۆ...',
+  'lastPrice': 'دوایین نرخ',
   'live': 'ڕاستەوخۆ',
   'pricesIn': 'نرخەکان بە',
   'pricesInDollars': 'نرخەکان بە دۆلار',

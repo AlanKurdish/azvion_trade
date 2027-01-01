@@ -146,6 +146,10 @@ export class TradesService {
     const livePrice = await this.mtService.getPrice(symbol.mtSymbol);
     const liveBid = livePrice.bid;
     const liveAsk = livePrice.ask;
+    // The bridge is away, or the symbol has no quote: a price of 0 would cost only the fee.
+    if (!(liveAsk > 0)) {
+      throw new BadRequestException('There is no live price now. Please try again when the market is open.');
+    }
 
     let formulaPrice: number;
     if (symbol.formula) {
@@ -290,8 +294,6 @@ export class TradesService {
     try {
       if (!mtOrderId) throw new Error('MetaTrader returned no position id');
       await this.mtService.closePosition(mtOrderId);
-      // While disconnected closePosition only simulates the close.
-      if (!this.mtService.isConnected) throw new Error('MetaTrader is not connected');
       this.logger.warn(`Closed MT5 position ${mtOrderId}: the trade of user ${userId} could not be saved`);
     } catch (error) {
       this.logger.error(
