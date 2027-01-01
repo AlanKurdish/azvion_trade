@@ -1,6 +1,6 @@
 const Map<String, String> ckb = {
   // App
-  'appName': 'ئازین',
+  'appName': 'Azne Jewelry',
 
   // Auth
   'phoneNumber': 'ژمارەی مۆبایل',

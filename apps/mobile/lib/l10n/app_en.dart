@@ -1,6 +1,6 @@
 const Map<String, String> en = {
   // App
-  'appName': 'Azin',
+  'appName': 'Azne Jewelry',
 
   // Auth
   'phoneNumber': 'Phone Number',

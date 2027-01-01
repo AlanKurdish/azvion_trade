@@ -94,7 +94,7 @@ class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
   Widget _plainApp(Locale locale, bool isRtl, Widget home) {
     return MaterialApp(
       key: ValueKey(appConfig.mode),
-      title: 'Azin',
+      title: 'Azne Jewelry',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightThemeFor(locale.languageCode),
       darkTheme: AppTheme.darkThemeFor(locale.languageCode),
@@ -158,7 +158,7 @@ class _AzinAppState extends State<AzinApp> with WidgetsBindingObserver {
     return BlocProvider(
       create: (_) => sl<AuthBloc>()..add(AuthCheckStatus()),
       child: MaterialApp(
-        title: 'Azin',
+        title: 'Azne Jewelry',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightThemeFor(locale.languageCode),
         darkTheme: AppTheme.darkThemeFor(locale.languageCode),
